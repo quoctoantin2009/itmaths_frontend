@@ -358,6 +358,7 @@ const FunctionGraphSVG = ({ data }) => {
 };
 
 // 5. RENDER VĂN BẢN + KATEX + [BBT] + [GRAPH]
+// 5. RENDER VĂN BẢN + KATEX + [BBT] + [GRAPH]
 const renderTextWithKatex = (text) => {
     const escapeHtml = (str) =>
         str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -381,12 +382,20 @@ const renderTextWithKatex = (text) => {
             }
             if (formula !== null) {
                 try {
-                    return katex.renderToString(formula, { throwOnError: false, displayMode });
+                    // Đổi \frac thành \dfrac trừ khi phân số nằm ở số mũ (^...)
+                    const styledFormula = formula.replace(
+                        /(?<!\^)(?<!\^\{)(?<!\^\{-)(?<!\^\{\+)\\frac(?=\s*\{)/g,
+                        '\\dfrac'
+                    );
+                    return katex.renderToString(styledFormula, { throwOnError: false, displayMode });
                 } catch {
                     return escapeHtml(part);
                 }
             }
-            return escapeHtml(part).replace(/\n/g, '<br/>');
+            // Dự phòng nếu AI quên kẹp $...$ cho \infty
+            return escapeHtml(part)
+                .replace(/\\infty\b/g, '∞')
+                .replace(/\n/g, '<br/>');
         })
         .join('');
 };
