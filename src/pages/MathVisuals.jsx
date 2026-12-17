@@ -391,6 +391,15 @@ const renderTextWithKatex = (text) => {
         .join('');
 };
 
+const safeJsonParse = (raw) => {
+    try {
+        return JSON.parse(raw);
+    } catch {
+        const fixed = raw.replace(/\\(?!["\\/u])/g, '\\\\');
+        return JSON.parse(fixed);
+    }
+};
+
 export const RichMathContent = ({ text }) => {
     const blocks = useMemo(() => {
         if (!text) return [];
@@ -403,7 +412,7 @@ export const RichMathContent = ({ text }) => {
             {blocks.map((block, idx) => {
                 if (block.startsWith('[BBT]') && block.endsWith('[/BBT]')) {
                     try {
-                        const parsed = JSON.parse(block.slice(5, -6).trim());
+                        const parsed = safeJsonParse(block.slice(5, -6).trim());
                         return <VariationTableSVG key={idx} data={parsed} />;
                     } catch {
                         return null;
@@ -411,7 +420,7 @@ export const RichMathContent = ({ text }) => {
                 }
                 if (block.startsWith('[GRAPH]') && block.endsWith('[/GRAPH]')) {
                     try {
-                        const parsed = JSON.parse(block.slice(7, -8).trim());
+                        const parsed = safeJsonParse(block.slice(7, -8).trim());
                         return <FunctionGraphSVG key={idx} data={parsed} />;
                     } catch {
                         return null;
