@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import axiosClient from '../services/axiosClient';
-import katex from 'katex';
-import 'katex/dist/katex.min.css';
+import RichMathContent from './MathVisuals';
 
 import {
     Dialog, DialogTitle, DialogContent, DialogActions,
@@ -53,61 +52,7 @@ const LEVEL_META = {
     VD: { label: 'Vận dụng', color: 'error' },
 };
 
-// 🟢 Bộ hiển thị công thức KaTeX an toàn (Bạn có thể thay bằng component RenderSmartContent sẵn có của dự án nếu muốn)
-const MathText = ({ text }) => {
-    const html = useMemo(() => {
-        if (!text) return '';
-        const escapeHtml = (str) =>
-            str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-        const tokenRegex = /(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\$(?:\\.|[^$\\])+\$|\\\([\s\S]*?\\\))/g;
-        const parts = String(text).split(tokenRegex);
-
-        return parts
-            .map((part) => {
-                if (!part) return '';
-                let formula = null;
-                let displayMode = false;
-
-                if (part.startsWith('$$') && part.endsWith('$$')) {
-                    formula = part.slice(2, -2);
-                    displayMode = true;
-                } else if (part.startsWith('\\[') && part.endsWith('\\]')) {
-                    formula = part.slice(2, -2);
-                    displayMode = true;
-                } else if (part.startsWith('$') && part.endsWith('$')) {
-                    formula = part.slice(1, -1);
-                    displayMode = false;
-                } else if (part.startsWith('\\(') && part.endsWith('\\)')) {
-                    formula = part.slice(2, -2);
-                    displayMode = false;
-                }
-
-                if (formula !== null) {
-                    try {
-                        return katex.renderToString(formula, {
-                            throwOnError: false,
-                            displayMode,
-                        });
-                    } catch {
-                        return escapeHtml(part);
-                    }
-                }
-                return escapeHtml(part).replace(/\n/g, '<br/>');
-            })
-            .join('');
-    }, [text]);
-
-    return (
-        <Box
-            component="span"
-            sx={{ lineHeight: 1.7, wordBreak: 'break-word' }}
-            dangerouslySetInnerHTML={{ __html: html }}
-        />
-    );
-};
-
-// 🟢 Xuất bản nháp thành mã LaTeX chuẩn cấu trúc ex_test
+// Xuất bản nháp thành mã LaTeX chuẩn cấu trúc ex_test
 const buildLatexSource = (title, questions) => {
     const lines = [
         `% ==================================================`,
@@ -158,7 +103,7 @@ const AIExamGeneratorDialog = ({
     onSaved,
     showToast,
 }) => {
-    const [activeStep, setActiveStep] = useState(0); // 0: Ma trận, 1: Duyệt & Sửa
+    const [activeStep, setActiveStep] = useState(0);
     const [appendMode, setAppendMode] = useState(false);
 
     // Bước 1: Cấu hình Ma trận
@@ -190,7 +135,6 @@ const AIExamGeneratorDialog = ({
         }
     }, [open, defaultFolderId]);
 
-    // Tải danh sách chuyên đề gợi ý theo khối lớp
     useEffect(() => {
         if (!open) return;
         let cancelled = false;
@@ -363,7 +307,6 @@ const AIExamGeneratorDialog = ({
         onClose();
     };
 
-    // Chỉnh sửa câu hỏi tại chỗ
     const updateQuestion = (qIdx, patch) => {
         setDraftQuestions((prev) =>
             prev.map((q, i) => (i === qIdx ? { ...q, ...patch } : q))
@@ -536,7 +479,6 @@ const AIExamGeneratorDialog = ({
                             </Grid>
                         </Grid>
 
-                        {/* Nút chọn nhanh ma trận */}
                         <Box display="flex" alignItems="center" flexWrap="wrap" gap={1}>
                             <Typography variant="body2" fontWeight="bold" color="textSecondary">
                                 Mẫu nhanh:
@@ -546,7 +488,6 @@ const AIExamGeneratorDialog = ({
                             <Chip label="Chỉ Đúng/Sai & Trả lời ngắn (8 câu)" onClick={() => applyPreset('tf_short')} clickable size="small" color="warning" variant="outlined" />
                         </Box>
 
-                        {/* Bảng Ma trận 3x3 */}
                         <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 2 }}>
                             <Table size="small">
                                 <TableHead>
@@ -615,7 +556,7 @@ const AIExamGeneratorDialog = ({
                             rows={2}
                             size="small"
                             label="Yêu cầu bổ sung cho AI (không bắt buộc)"
-                            placeholder="VD: Tập trung vào công thức Bayes và sơ đồ cây; kết quả câu trả lời ngắn làm tròn đến hàng phần trăm..."
+                            placeholder="VD: Có ít nhất 1 câu đọc bảng biến thiên và 1 câu đọc đồ thị hàm số..."
                             value={customNote}
                             onChange={(e) => setCustomNote(e.target.value)}
                             sx={{ bgcolor: 'white' }}
@@ -632,7 +573,6 @@ const AIExamGeneratorDialog = ({
                 {/* ==================== BƯỚC 2: DUYỆT & SỬA ==================== */}
                 {activeStep === 1 && (
                     <Box display="flex" flexDirection="column" gap={2}>
-                        {/* Thông tin chung đề thi trước khi lưu */}
                         <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, bgcolor: 'white' }}>
                             <Grid container spacing={2} alignItems="center">
                                 <Grid item xs={12} sm={6}>
@@ -713,7 +653,6 @@ const AIExamGeneratorDialog = ({
                             Giáo viên nên kiểm tra nhanh đáp án và lời giải của AI trước khi bấm <b>Lưu vào Kho đề cá nhân</b>. Bấm biểu tượng cây bút ở từng câu để sửa trực tiếp.
                         </Alert>
 
-                        {/* Danh sách từng thẻ câu hỏi */}
                         {draftQuestions.map((q, qIdx) => {
                             const isEditing = editingIdx === qIdx;
                             const isSolOpen = !!openSolutions[qIdx];
@@ -731,7 +670,6 @@ const AIExamGeneratorDialog = ({
                                         bgcolor: 'white',
                                     }}
                                 >
-                                    {/* Header của câu hỏi */}
                                     <Box display="flex" justifyContent="space-between" alignItems="center" mb={1.5}>
                                         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
                                             <Typography variant="subtitle1" fontWeight="bold" color="primary">
@@ -758,11 +696,10 @@ const AIExamGeneratorDialog = ({
                                         </Box>
                                     </Box>
 
-                                    {/* CHẾ ĐỘ XEM (KaTeX đẹp) */}
                                     {!isEditing ? (
                                         <Box>
                                             <Typography variant="body1" component="div" sx={{ mb: 1.5 }}>
-                                                <MathText text={q.content} />
+                                                <RichMathContent text={q.content} />
                                             </Typography>
 
                                             {(q.question_type === 'MCQ' || q.question_type === 'TF') && (
@@ -791,7 +728,7 @@ const AIExamGeneratorDialog = ({
                                                                     {q.question_type === 'MCQ' ? '.' : ')'}
                                                                 </Typography>
                                                                 <Box flex={1} fontSize="0.95rem">
-                                                                    <MathText text={c.content} />
+                                                                    <RichMathContent text={c.content} />
                                                                 </Box>
                                                                 {q.question_type === 'TF' && (
                                                                     <Chip
@@ -826,7 +763,6 @@ const AIExamGeneratorDialog = ({
                                                 </Box>
                                             )}
 
-                                            {/* Lời giải thu gọn */}
                                             <Box mt={1}>
                                                 <Button
                                                     size="small"
@@ -850,28 +786,27 @@ const AIExamGeneratorDialog = ({
                                                             fontSize: '0.92rem',
                                                         }}
                                                     >
-                                                        <MathText text={q.solution || 'Không có lời giải.'} />
+                                                        <RichMathContent text={q.solution || 'Không có lời giải.'} />
                                                     </Box>
                                                 </Collapse>
                                             </Box>
                                         </Box>
                                     ) : (
-                                        /* CHẾ ĐỘ SỬA TẠI CHỖ + XEM TRƯỚC KATEX */
                                         <Box display="flex" flexDirection="column" gap={1.5}>
                                             <TextField
                                                 fullWidth
                                                 multiline
                                                 minRows={2}
                                                 size="small"
-                                                label="Nội dung câu hỏi (dùng $...$ cho công thức LaTeX)"
+                                                label="Nội dung câu hỏi (dùng $...$, [BBT]...[/BBT], [GRAPH]...[/GRAPH])"
                                                 value={q.content}
                                                 onChange={(e) => updateQuestion(qIdx, { content: e.target.value })}
                                             />
                                             <Box sx={{ p: 1.2, bgcolor: '#f5f5f5', borderRadius: 1.5, fontSize: '0.92rem' }}>
                                                 <Typography variant="caption" color="textSecondary" display="block" mb={0.5}>
-                                                    Xem trước công thức:
+                                                    Xem trước công thức / bảng biến thiên / đồ thị:
                                                 </Typography>
-                                                <MathText text={q.content} />
+                                                <RichMathContent text={q.content} />
                                             </Box>
 
                                             {(q.question_type === 'MCQ' || q.question_type === 'TF') && (
