@@ -1,0 +1,998 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import axiosClient from '../services/axiosClient';
+import katex from 'katex';
+import 'katex/dist/katex.min.css';
+
+import {
+    Dialog, DialogTitle, DialogContent, DialogActions,
+    Button, Box, Typography, Stepper, Step, StepLabel,
+    Grid, TextField, MenuItem, Table, TableBody, TableCell,
+    TableContainer, TableHead, TableRow, Paper, Switch,
+    FormControlLabel, Chip, Alert, CircularProgress,
+    IconButton, Divider, Collapse, Radio, Checkbox,
+    Tooltip, Autocomplete, Stack
+} from '@mui/material';
+
+import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
+import EditIcon from '@mui/icons-material/Edit';
+import DeleteIcon from '@mui/icons-material/Delete';
+import CheckIcon from '@mui/icons-material/Check';
+import AddCircleOutlineIcon from '@mui/icons-material/AddCircleOutline';
+import SaveIcon from '@mui/icons-material/Save';
+import DownloadIcon from '@mui/icons-material/Download';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
+import ExpandLessIcon from '@mui/icons-material/ExpandLess';
+import CloseIcon from '@mui/icons-material/Close';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+
+const GRADES = [
+    { value: 12, label: 'Toán 12' },
+    { value: 11, label: 'Toán 11' },
+    { value: 10, label: 'Toán 10' },
+    { value: 9, label: 'Toán 9' },
+    { value: 8, label: 'Toán 8' },
+    { value: 7, label: 'Toán 7' },
+    { value: 6, label: 'Toán 6' },
+];
+
+const INITIAL_MATRIX = {
+    MCQ: { NB: 2, TH: 2, VD: 0 },
+    TF: { NB: 0, TH: 1, VD: 1 },
+    SHORT: { NB: 0, TH: 1, VD: 1 },
+};
+
+const TYPE_META = {
+    MCQ: { label: 'Phần I - Trắc nghiệm', short: 'MCQ', color: 'primary' },
+    TF: { label: 'Phần II - Đúng/Sai', short: 'Đúng/Sai', color: 'secondary' },
+    SHORT: { label: 'Phần III - Trả lời ngắn', short: 'Trả lời ngắn', color: 'warning' },
+};
+
+const LEVEL_META = {
+    NB: { label: 'Nhận biết', color: 'success' },
+    TH: { label: 'Thông hiểu', color: 'info' },
+    VD: { label: 'Vận dụng', color: 'error' },
+};
+
+// 🟢 Bộ hiển thị công thức KaTeX an toàn (Bạn có thể thay bằng component RenderSmartContent sẵn có của dự án nếu muốn)
+const MathText = ({ text }) => {
+    const html = useMemo(() => {
+        if (!text) return '';
+        const escapeHtml = (str) =>
+            str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+        const tokenRegex = /(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\$(?:\\.|[^$\\])+\$|\\\([\s\S]*?\\\))/g;
+        const parts = String(text).split(tokenRegex);
+
+        return parts
+            .map((part) => {
+                if (!part) return '';
+                let formula = null;
+                let displayMode = false;
+
+                if (part.startsWith('$$') && part.endsWith('$$')) {
+                    formula = part.slice(2, -2);
+                    displayMode = true;
+                } else if (part.startsWith('\\[') && part.endsWith('\\]')) {
+                    formula = part.slice(2, -2);
+                    displayMode = true;
+                } else if (part.startsWith('$') && part.endsWith('$')) {
+                    formula = part.slice(1, -1);
+                    displayMode = false;
+                } else if (part.startsWith('\\(') && part.endsWith('\\)')) {
+                    formula = part.slice(2, -2);
+                    displayMode = false;
+                }
+
+                if (formula !== null) {
+                    try {
+                        return katex.renderToString(formula, {
+                            throwOnError: false,
+                            displayMode,
+                        });
+                    } catch {
+                        return escapeHtml(part);
+                    }
+                }
+                return escapeHtml(part).replace(/\n/g, '<br/>');
+            })
+            .join('');
+    }, [text]);
+
+    return (
+        <Box
+            component="span"
+            sx={{ lineHeight: 1.7, wordBreak: 'break-word' }}
+            dangerouslySetInnerHTML={{ __html: html }}
+        />
+    );
+};
+
+// 🟢 Xuất bản nháp thành mã LaTeX chuẩn cấu trúc ex_test
+const buildLatexSource = (title, questions) => {
+    const lines = [
+        `% ==================================================`,
+        `% ${title || 'DE THI TOAN - ITMATHS AI'}`,
+        `% ==================================================`,
+        '',
+    ];
+
+    questions.forEach((q, idx) => {
+        lines.push(`% Câu ${idx + 1} [${q.question_type} - ${q.level || 'TH'}]`);
+        lines.push(`\\begin{ex}`);
+        lines.push(q.content || '');
+
+        if (q.question_type === 'MCQ' && Array.isArray(q.choices)) {
+            lines.push(`\\choice`);
+            q.choices.forEach((c) => {
+                lines.push(`{${c.is_correct ? '\\True ' : ''}${c.content || ''}}`);
+            });
+        } else if (q.question_type === 'TF' && Array.isArray(q.choices)) {
+            lines.push(`\\choiceTF`);
+            q.choices.forEach((c) => {
+                lines.push(`{${c.is_correct ? '\\True ' : ''}${c.content || ''}}`);
+            });
+        } else if (q.question_type === 'SHORT') {
+            const ans = q.short_answer_correct !== null && q.short_answer_correct !== undefined
+                ? String(q.short_answer_correct).replace('.', ',')
+                : '';
+            lines.push(`\\shortans{${ans}}`);
+        }
+
+        if (q.solution) {
+            lines.push(`\\loigiai{`);
+            lines.push(q.solution);
+            lines.push(`}`);
+        }
+        lines.push(`\\end{ex}`);
+        lines.push('');
+    });
+
+    return lines.join('\n');
+};
+
+const AIExamGeneratorDialog = ({
+    open,
+    onClose,
+    folders = [],
+    defaultFolderId = null,
+    onSaved,
+    showToast,
+}) => {
+    const [activeStep, setActiveStep] = useState(0); // 0: Ma trận, 1: Duyệt & Sửa
+    const [appendMode, setAppendMode] = useState(false);
+
+    // Bước 1: Cấu hình Ma trận
+    const [grade, setGrade] = useState(12);
+    const [topicsList, setTopicsList] = useState([]);
+    const [selectedTopicObj, setSelectedTopicObj] = useState(null);
+    const [topicName, setTopicName] = useState('');
+    const [matrix, setMatrix] = useState(INITIAL_MATRIX);
+    const [realWorldContext, setRealWorldContext] = useState(true);
+    const [customNote, setCustomNote] = useState('');
+
+    // Bước 2: Bản nháp đề thi
+    const [examTitle, setExamTitle] = useState('');
+    const [duration, setDuration] = useState(45);
+    const [targetFolderId, setTargetFolderId] = useState(defaultFolderId || '');
+    const [draftQuestions, setDraftQuestions] = useState([]);
+    const [editingIdx, setEditingIdx] = useState(null);
+    const [openSolutions, setOpenSolutions] = useState({});
+
+    // Trạng thái gọi API
+    const [generating, setGenerating] = useState(false);
+    const [saving, setSaving] = useState(false);
+    const [errorMsg, setErrorMsg] = useState('');
+
+    useEffect(() => {
+        if (open) {
+            setTargetFolderId(defaultFolderId || '');
+            setErrorMsg('');
+        }
+    }, [open, defaultFolderId]);
+
+    // Tải danh sách chuyên đề gợi ý theo khối lớp
+    useEffect(() => {
+        if (!open) return;
+        let cancelled = false;
+        axiosClient
+            .get(`/topics/?grade=${grade}`)
+            .then((res) => {
+                if (cancelled) return;
+                const list = Array.isArray(res.data) ? res.data : (res.data?.results || []);
+                setTopicsList(list);
+            })
+            .catch(() => {
+                if (!cancelled) setTopicsList([]);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [grade, open]);
+
+    const totalSelected = useMemo(() => {
+        return ['MCQ', 'TF', 'SHORT'].reduce((sum, type) => {
+            const row = matrix[type];
+            return sum + (Number(row.NB) || 0) + (Number(row.TH) || 0) + (Number(row.VD) || 0);
+        }, 0);
+    }, [matrix]);
+
+    const handleMatrixChange = (type, level, rawValue) => {
+        const val = Math.max(0, Math.min(15, parseInt(rawValue, 10) || 0));
+        setMatrix((prev) => ({
+            ...prev,
+            [type]: { ...prev[type], [level]: val },
+        }));
+    };
+
+    const applyPreset = (presetName) => {
+        if (presetName === '15p') {
+            setMatrix({
+                MCQ: { NB: 2, TH: 2, VD: 0 },
+                TF: { NB: 0, TH: 1, VD: 0 },
+                SHORT: { NB: 0, TH: 1, VD: 0 },
+            });
+            setDuration(15);
+        } else if (presetName === '45p') {
+            setMatrix({
+                MCQ: { NB: 3, TH: 3, VD: 0 },
+                TF: { NB: 0, TH: 1, VD: 1 },
+                SHORT: { NB: 0, TH: 2, VD: 2 },
+            });
+            setDuration(45);
+        } else if (presetName === 'tf_short') {
+            setMatrix({
+                MCQ: { NB: 0, TH: 0, VD: 0 },
+                TF: { NB: 0, TH: 2, VD: 2 },
+                SHORT: { NB: 0, TH: 2, VD: 2 },
+            });
+            setDuration(45);
+        }
+    };
+
+    const handleGenerate = async () => {
+        setErrorMsg('');
+        if (!topicName.trim()) {
+            setErrorMsg('Vui lòng chọn hoặc nhập tên chuyên đề cần tạo đề.');
+            return;
+        }
+        if (totalSelected < 1 || totalSelected > 15) {
+            setErrorMsg('Mỗi lượt tạo cần chọn từ 1 đến 15 câu (có thể bấm "Sinh thêm câu" sau để ghép thành đề lớn hơn).');
+            return;
+        }
+
+        setGenerating(true);
+        try {
+            const res = await axiosClient.post(
+                '/ai/generate-exam-draft/',
+                {
+                    grade,
+                    topic_name: topicName.trim(),
+                    real_world_context: realWorldContext,
+                    custom_note: customNote.trim(),
+                    matrix,
+                },
+                { timeout: 90000 }
+            );
+
+            const newQuestions = res.data?.questions || [];
+            if (newQuestions.length === 0) {
+                setErrorMsg('AI chưa trả về câu hỏi hợp lệ. Bạn vui lòng thử lại.');
+                return;
+            }
+
+            if (appendMode) {
+                setDraftQuestions((prev) => [...prev, ...newQuestions]);
+                if (showToast) showToast(`Đã sinh thêm ${newQuestions.length} câu hỏi vào bản nháp!`, 'success');
+            } else {
+                setDraftQuestions(newQuestions);
+                setExamTitle(res.data?.suggested_title || `Đề ôn tập - ${topicName.trim()}`);
+                setOpenSolutions({});
+                setEditingIdx(null);
+            }
+
+            setAppendMode(false);
+            setActiveStep(1);
+        } catch (err) {
+            const msg =
+                err.response?.data?.error ||
+                (err.code === 'ECONNABORTED'
+                    ? 'AI xử lý quá lâu. Hãy thử giảm số câu mỗi lượt xuống 6–10 câu.'
+                    : 'Không thể kết nối AI tạo đề. Vui lòng thử lại.');
+            setErrorMsg(msg);
+        } finally {
+            setGenerating(false);
+        }
+    };
+
+    const handleSaveExam = async () => {
+        setErrorMsg('');
+        if (!examTitle.trim()) {
+            setErrorMsg('Vui lòng nhập tên đề thi trước khi lưu.');
+            return;
+        }
+        if (draftQuestions.length === 0) {
+            setErrorMsg('Bản nháp chưa có câu hỏi nào.');
+            return;
+        }
+
+        setSaving(true);
+        try {
+            const res = await axiosClient.post('/ai/save-exam-draft/', {
+                title: examTitle.trim(),
+                description: `Biên soạn bằng AI theo ma trận (Toán ${grade} - ${topicName.trim()})`,
+                duration: Number(duration) || 45,
+                folder_id: targetFolderId || null,
+                topic_id: selectedTopicObj?.id || null,
+                questions: draftQuestions,
+            });
+
+            if (showToast) {
+                showToast(res.data?.message || 'Đã lưu đề vào Kho đề cá nhân!', 'success');
+            }
+            if (onSaved) {
+                onSaved(res.data, targetFolderId || null);
+            }
+            handleResetAndClose();
+        } catch (err) {
+            setErrorMsg(err.response?.data?.error || 'Lỗi khi lưu đề thi vào hệ thống.');
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const handleExportTex = () => {
+        const texContent = buildLatexSource(examTitle, draftQuestions);
+        const blob = new Blob([texContent], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `${(examTitle || 'de_toan_ai').replace(/[^\p{L}\p{N}_-]+/gu, '_')}.tex`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+        if (showToast) showToast('Đã tải xuống tệp LaTeX (.tex)!', 'info');
+    };
+
+    const handleResetAndClose = () => {
+        setActiveStep(0);
+        setAppendMode(false);
+        setDraftQuestions([]);
+        setEditingIdx(null);
+        setErrorMsg('');
+        onClose();
+    };
+
+    // Chỉnh sửa câu hỏi tại chỗ
+    const updateQuestion = (qIdx, patch) => {
+        setDraftQuestions((prev) =>
+            prev.map((q, i) => (i === qIdx ? { ...q, ...patch } : q))
+        );
+    };
+
+    const updateChoiceContent = (qIdx, cIdx, value) => {
+        setDraftQuestions((prev) =>
+            prev.map((q, i) => {
+                if (i !== qIdx) return q;
+                const choices = q.choices.map((c, j) => (j === cIdx ? { ...c, content: value } : c));
+                return { ...q, choices };
+            })
+        );
+    };
+
+    const toggleChoiceCorrect = (qIdx, cIdx) => {
+        setDraftQuestions((prev) =>
+            prev.map((q, i) => {
+                if (i !== qIdx) return q;
+                const choices = q.choices.map((c, j) => {
+                    if (q.question_type === 'MCQ') {
+                        return { ...c, is_correct: j === cIdx };
+                    }
+                    return j === cIdx ? { ...c, is_correct: !c.is_correct } : c;
+                });
+                return { ...q, choices };
+            })
+        );
+    };
+
+    const removeQuestion = (qIdx) => {
+        setDraftQuestions((prev) => prev.filter((_, i) => i !== qIdx));
+        if (editingIdx === qIdx) setEditingIdx(null);
+    };
+
+    return (
+        <Dialog
+            open={open}
+            onClose={generating || saving ? undefined : handleResetAndClose}
+            maxWidth="md"
+            fullWidth
+            PaperProps={{ sx: { borderRadius: 3, minHeight: '75vh' } }}
+        >
+            <DialogTitle
+                sx={{
+                    bgcolor: '#673ab7',
+                    color: 'white',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    py: 1.5,
+                }}
+            >
+                <Box display="flex" alignItems="center" gap={1}>
+                    <AutoAwesomeIcon sx={{ color: '#ffca28' }} />
+                    <Typography variant="h6" fontWeight="bold">
+                        Tạo Đề Thi Toán Bằng AI Theo Ma Trận
+                    </Typography>
+                </Box>
+                <IconButton
+                    size="small"
+                    onClick={handleResetAndClose}
+                    disabled={generating || saving}
+                    sx={{ color: 'white' }}
+                >
+                    <CloseIcon />
+                </IconButton>
+            </DialogTitle>
+
+            <Box sx={{ px: 3, pt: 2, pb: 1, bgcolor: '#faf8ff', borderBottom: '1px solid #ede7f6' }}>
+                <Stepper activeStep={activeStep}>
+                    <Step>
+                        <StepLabel>1. Chọn Ma trận đề thi</StepLabel>
+                    </Step>
+                    <Step>
+                        <StepLabel>2. Duyệt công thức, Chỉnh sửa & Lưu kho</StepLabel>
+                    </Step>
+                </Stepper>
+            </Box>
+
+            <DialogContent dividers sx={{ bgcolor: '#fafafa' }}>
+                {errorMsg && (
+                    <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErrorMsg('')}>
+                        {errorMsg}
+                    </Alert>
+                )}
+
+                {/* ==================== BƯỚC 1: MA TRẬN ==================== */}
+                {activeStep === 0 && (
+                    <Box display="flex" flexDirection="column" gap={2.5}>
+                        {appendMode && (
+                            <Alert
+                                severity="info"
+                                action={
+                                    <Button
+                                        size="small"
+                                        color="inherit"
+                                        startIcon={<ArrowBackIcon />}
+                                        onClick={() => {
+                                            setAppendMode(false);
+                                            setActiveStep(1);
+                                        }}
+                                    >
+                                        Quay lại bản nháp ({draftQuestions.length} câu)
+                                    </Button>
+                                }
+                            >
+                                Đang ở chế độ <b>Sinh thêm câu</b>. Các câu AI tạo ở lượt này sẽ được nối tiếp vào bản nháp hiện tại.
+                            </Alert>
+                        )}
+
+                        <Grid container spacing={2}>
+                            <Grid item xs={12} sm={4}>
+                                <TextField
+                                    select
+                                    fullWidth
+                                    size="small"
+                                    label="Khối lớp"
+                                    value={grade}
+                                    onChange={(e) => {
+                                        setGrade(Number(e.target.value));
+                                        setSelectedTopicObj(null);
+                                    }}
+                                    sx={{ bgcolor: 'white' }}
+                                >
+                                    {GRADES.map((g) => (
+                                        <MenuItem key={g.value} value={g.value}>
+                                            {g.label}
+                                        </MenuItem>
+                                    ))}
+                                </TextField>
+                            </Grid>
+
+                            <Grid item xs={12} sm={8}>
+                                <Autocomplete
+                                    freeSolo
+                                    size="small"
+                                    options={topicsList}
+                                    getOptionLabel={(option) =>
+                                        typeof option === 'string' ? option : option.title || ''
+                                    }
+                                    value={selectedTopicObj}
+                                    inputValue={topicName}
+                                    onChange={(_, newValue) => {
+                                        if (typeof newValue === 'string') {
+                                            setSelectedTopicObj(null);
+                                            setTopicName(newValue);
+                                        } else if (newValue && newValue.title) {
+                                            setSelectedTopicObj(newValue);
+                                            setTopicName(newValue.title);
+                                        } else {
+                                            setSelectedTopicObj(null);
+                                            setTopicName('');
+                                        }
+                                    }}
+                                    onInputChange={(_, newInputValue) => {
+                                        setTopicName(newInputValue);
+                                    }}
+                                    renderInput={(params) => (
+                                        <TextField
+                                            {...params}
+                                            required
+                                            label="Chuyên đề / Chủ đề kiến thức"
+                                            placeholder="Chọn chuyên đề có sẵn hoặc gõ tên bài học bất kỳ..."
+                                            sx={{ bgcolor: 'white' }}
+                                        />
+                                    )}
+                                />
+                            </Grid>
+                        </Grid>
+
+                        {/* Nút chọn nhanh ma trận */}
+                        <Box display="flex" alignItems="center" flexWrap="wrap" gap={1}>
+                            <Typography variant="body2" fontWeight="bold" color="textSecondary">
+                                Mẫu nhanh:
+                            </Typography>
+                            <Chip label="Kiểm tra 15 phút (6 câu)" onClick={() => applyPreset('15p')} clickable size="small" color="primary" variant="outlined" />
+                            <Chip label="Kiểm tra 45 phút (12 câu)" onClick={() => applyPreset('45p')} clickable size="small" color="secondary" variant="outlined" />
+                            <Chip label="Chỉ Đúng/Sai & Trả lời ngắn (8 câu)" onClick={() => applyPreset('tf_short')} clickable size="small" color="warning" variant="outlined" />
+                        </Box>
+
+                        {/* Bảng Ma trận 3x3 */}
+                        <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 2 }}>
+                            <Table size="small">
+                                <TableHead>
+                                    <TableRow sx={{ bgcolor: '#ede7f6' }}>
+                                        <TableCell sx={{ fontWeight: 'bold' }}>Dạng thức câu hỏi (GDPT 2018)</TableCell>
+                                        <TableCell align="center" sx={{ fontWeight: 'bold', width: 100 }}>Nhận biết</TableCell>
+                                        <TableCell align="center" sx={{ fontWeight: 'bold', width: 100 }}>Thông hiểu</TableCell>
+                                        <TableCell align="center" sx={{ fontWeight: 'bold', width: 100 }}>Vận dụng</TableCell>
+                                        <TableCell align="center" sx={{ fontWeight: 'bold', width: 80 }}>Tổng</TableCell>
+                                    </TableRow>
+                                </TableHead>
+                                <TableBody>
+                                    {['MCQ', 'TF', 'SHORT'].map((type) => {
+                                        const row = matrix[type];
+                                        const rowSum = (row.NB || 0) + (row.TH || 0) + (row.VD || 0);
+                                        return (
+                                            <TableRow key={type}>
+                                                <TableCell>
+                                                    <Typography variant="body2" fontWeight="bold">
+                                                        {TYPE_META[type].label}
+                                                    </Typography>
+                                                </TableCell>
+                                                {['NB', 'TH', 'VD'].map((lvl) => (
+                                                    <TableCell align="center" key={lvl}>
+                                                        <TextField
+                                                            type="number"
+                                                            size="small"
+                                                            value={row[lvl]}
+                                                            onChange={(e) => handleMatrixChange(type, lvl, e.target.value)}
+                                                            inputProps={{ min: 0, max: 15, style: { textAlign: 'center', padding: '6px' } }}
+                                                            sx={{ width: 68 }}
+                                                        />
+                                                    </TableCell>
+                                                ))}
+                                                <TableCell align="center">
+                                                    <Chip label={rowSum} size="small" color={rowSum > 0 ? TYPE_META[type].color : 'default'} />
+                                                </TableCell>
+                                            </TableRow>
+                                        );
+                                    })}
+                                </TableBody>
+                            </Table>
+                        </TableContainer>
+
+                        <Box display="flex" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1}>
+                            <FormControlLabel
+                                control={
+                                    <Switch
+                                        checked={realWorldContext}
+                                        onChange={(e) => setRealWorldContext(e.target.checked)}
+                                        color="secondary"
+                                    />
+                                }
+                                label="Ưu tiên lồng ghép bài toán thực tế (ở mức Thông hiểu / Vận dụng)"
+                            />
+                            <Chip
+                                label={`Tổng lượt này: ${totalSelected} / 15 câu`}
+                                color={totalSelected >= 1 && totalSelected <= 15 ? 'success' : 'error'}
+                                sx={{ fontWeight: 'bold' }}
+                            />
+                        </Box>
+
+                        <TextField
+                            fullWidth
+                            multiline
+                            rows={2}
+                            size="small"
+                            label="Yêu cầu bổ sung cho AI (không bắt buộc)"
+                            placeholder="VD: Tập trung vào công thức Bayes và sơ đồ cây; kết quả câu trả lời ngắn làm tròn đến hàng phần trăm..."
+                            value={customNote}
+                            onChange={(e) => setCustomNote(e.target.value)}
+                            sx={{ bgcolor: 'white' }}
+                        />
+
+                        {generating && (
+                            <Alert severity="info" icon={<CircularProgress size={20} />}>
+                                AI đang biên soạn <b>{totalSelected} câu hỏi</b> kèm lời giải chi tiết và tự kiểm tra phép tính (thường mất 10–25 giây)...
+                            </Alert>
+                        )}
+                    </Box>
+                )}
+
+                {/* ==================== BƯỚC 2: DUYỆT & SỬA ==================== */}
+                {activeStep === 1 && (
+                    <Box display="flex" flexDirection="column" gap={2}>
+                        {/* Thông tin chung đề thi trước khi lưu */}
+                        <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, bgcolor: 'white' }}>
+                            <Grid container spacing={2} alignItems="center">
+                                <Grid item xs={12} sm={6}>
+                                    <TextField
+                                        fullWidth
+                                        size="small"
+                                        label="Tên đề thi"
+                                        value={examTitle}
+                                        onChange={(e) => setExamTitle(e.target.value)}
+                                    />
+                                </Grid>
+                                <Grid item xs={6} sm={2}>
+                                    <TextField
+                                        fullWidth
+                                        size="small"
+                                        type="number"
+                                        label="Phút"
+                                        value={duration}
+                                        onChange={(e) => setDuration(e.target.value)}
+                                        inputProps={{ min: 5, max: 180 }}
+                                    />
+                                </Grid>
+                                <Grid item xs={6} sm={4}>
+                                    <TextField
+                                        select
+                                        fullWidth
+                                        size="small"
+                                        label="Lưu vào thư mục"
+                                        value={targetFolderId}
+                                        onChange={(e) => setTargetFolderId(e.target.value)}
+                                    >
+                                        <MenuItem value="">
+                                            <em>Ngoài cùng (Không thư mục)</em>
+                                        </MenuItem>
+                                        {folders.map((f) => (
+                                            <MenuItem key={f.id} value={f.id}>
+                                                📁 {f.name}
+                                            </MenuItem>
+                                        ))}
+                                    </TextField>
+                                </Grid>
+                            </Grid>
+
+                            <Stack direction="row" spacing={1} mt={2} flexWrap="wrap" useFlexGap>
+                                <Button
+                                    size="small"
+                                    variant="outlined"
+                                    color="secondary"
+                                    startIcon={<AddCircleOutlineIcon />}
+                                    onClick={() => {
+                                        setAppendMode(true);
+                                        setActiveStep(0);
+                                    }}
+                                >
+                                    Sinh thêm câu
+                                </Button>
+                                <Button
+                                    size="small"
+                                    variant="outlined"
+                                    color="primary"
+                                    startIcon={<DownloadIcon />}
+                                    onClick={handleExportTex}
+                                    disabled={draftQuestions.length === 0}
+                                >
+                                    Tải mã LaTeX (.tex)
+                                </Button>
+                                <Box flex={1} />
+                                <Chip
+                                    label={`Tổng: ${draftQuestions.length} câu hỏi`}
+                                    color="primary"
+                                    variant="outlined"
+                                    sx={{ fontWeight: 'bold' }}
+                                />
+                            </Stack>
+                        </Paper>
+
+                        <Alert severity="warning" sx={{ py: 0.5 }}>
+                            Giáo viên nên kiểm tra nhanh đáp án và lời giải của AI trước khi bấm <b>Lưu vào Kho đề cá nhân</b>. Bấm biểu tượng cây bút ở từng câu để sửa trực tiếp.
+                        </Alert>
+
+                        {/* Danh sách từng thẻ câu hỏi */}
+                        {draftQuestions.map((q, qIdx) => {
+                            const isEditing = editingIdx === qIdx;
+                            const isSolOpen = !!openSolutions[qIdx];
+                            const typeInfo = TYPE_META[q.question_type] || TYPE_META.MCQ;
+                            const levelInfo = LEVEL_META[q.level] || LEVEL_META.TH;
+
+                            return (
+                                <Paper
+                                    key={qIdx}
+                                    elevation={isEditing ? 4 : 1}
+                                    sx={{
+                                        p: 2,
+                                        borderRadius: 2,
+                                        border: isEditing ? '2px solid #673ab7' : '1px solid #e0e0e0',
+                                        bgcolor: 'white',
+                                    }}
+                                >
+                                    {/* Header của câu hỏi */}
+                                    <Box display="flex" justifyContent="space-between" alignItems="center" mb={1.5}>
+                                        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                                            <Typography variant="subtitle1" fontWeight="bold" color="primary">
+                                                Câu {qIdx + 1}
+                                            </Typography>
+                                            <Chip label={typeInfo.short} size="small" color={typeInfo.color} />
+                                            <Chip label={levelInfo.label} size="small" color={levelInfo.color} variant="outlined" />
+                                        </Stack>
+                                        <Box>
+                                            <Tooltip title={isEditing ? 'Xong chỉnh sửa' : 'Sửa câu hỏi & công thức'}>
+                                                <IconButton
+                                                    size="small"
+                                                    color={isEditing ? 'success' : 'primary'}
+                                                    onClick={() => setEditingIdx(isEditing ? null : qIdx)}
+                                                >
+                                                    {isEditing ? <CheckIcon /> : <EditIcon fontSize="small" />}
+                                                </IconButton>
+                                            </Tooltip>
+                                            <Tooltip title="Xóa câu này">
+                                                <IconButton size="small" color="error" onClick={() => removeQuestion(qIdx)}>
+                                                    <DeleteIcon fontSize="small" />
+                                                </IconButton>
+                                            </Tooltip>
+                                        </Box>
+                                    </Box>
+
+                                    {/* CHẾ ĐỘ XEM (KaTeX đẹp) */}
+                                    {!isEditing ? (
+                                        <Box>
+                                            <Typography variant="body1" component="div" sx={{ mb: 1.5 }}>
+                                                <MathText text={q.content} />
+                                            </Typography>
+
+                                            {(q.question_type === 'MCQ' || q.question_type === 'TF') && (
+                                                <Grid container spacing={1} mb={1}>
+                                                    {(q.choices || []).map((c, cIdx) => (
+                                                        <Grid item xs={12} sm={q.question_type === 'MCQ' ? 6 : 12} key={cIdx}>
+                                                            <Box
+                                                                sx={{
+                                                                    p: 1,
+                                                                    borderRadius: 1.5,
+                                                                    border: '1px solid',
+                                                                    borderColor: c.is_correct ? '#4caf50' : '#e0e0e0',
+                                                                    bgcolor: c.is_correct ? '#e8f5e9' : '#fafafa',
+                                                                    display: 'flex',
+                                                                    alignItems: 'flex-start',
+                                                                    gap: 1,
+                                                                }}
+                                                            >
+                                                                <Typography
+                                                                    variant="body2"
+                                                                    fontWeight="bold"
+                                                                    color={c.is_correct ? 'success.dark' : 'text.primary'}
+                                                                    sx={{ minWidth: 24 }}
+                                                                >
+                                                                    {c.label || (q.question_type === 'MCQ' ? ['A', 'B', 'C', 'D'][cIdx] : ['a', 'b', 'c', 'd'][cIdx])}
+                                                                    {q.question_type === 'MCQ' ? '.' : ')'}
+                                                                </Typography>
+                                                                <Box flex={1} fontSize="0.95rem">
+                                                                    <MathText text={c.content} />
+                                                                </Box>
+                                                                {q.question_type === 'TF' && (
+                                                                    <Chip
+                                                                        label={c.is_correct ? 'Đúng' : 'Sai'}
+                                                                        size="small"
+                                                                        color={c.is_correct ? 'success' : 'default'}
+                                                                    />
+                                                                )}
+                                                            </Box>
+                                                        </Grid>
+                                                    ))}
+                                                </Grid>
+                                            )}
+
+                                            {q.question_type === 'SHORT' && (
+                                                <Box
+                                                    sx={{
+                                                        p: 1.2,
+                                                        mb: 1,
+                                                        borderRadius: 1.5,
+                                                        bgcolor: '#fff8e1',
+                                                        border: '1px solid #ffca28',
+                                                        display: 'inline-block',
+                                                    }}
+                                                >
+                                                    <Typography variant="body2" fontWeight="bold">
+                                                        Đáp án số:{' '}
+                                                        <span style={{ color: '#d84315', fontSize: '1rem' }}>
+                                                            {q.short_answer_correct ?? 'Chưa có'}
+                                                        </span>
+                                                    </Typography>
+                                                </Box>
+                                            )}
+
+                                            {/* Lời giải thu gọn */}
+                                            <Box mt={1}>
+                                                <Button
+                                                    size="small"
+                                                    color="inherit"
+                                                    endIcon={isSolOpen ? <ExpandLessIcon /> : <ExpandMoreIcon />}
+                                                    onClick={() =>
+                                                        setOpenSolutions((prev) => ({ ...prev, [qIdx]: !prev[qIdx] }))
+                                                    }
+                                                    sx={{ textTransform: 'none', color: '#5e35b1' }}
+                                                >
+                                                    {isSolOpen ? 'Ẩn lời giải chi tiết' : 'Xem lời giải chi tiết của AI'}
+                                                </Button>
+                                                <Collapse in={isSolOpen}>
+                                                    <Box
+                                                        sx={{
+                                                            mt: 1,
+                                                            p: 1.5,
+                                                            borderRadius: 1.5,
+                                                            bgcolor: '#f3e5f5',
+                                                            borderLeft: '4px solid #7b1fa2',
+                                                            fontSize: '0.92rem',
+                                                        }}
+                                                    >
+                                                        <MathText text={q.solution || 'Không có lời giải.'} />
+                                                    </Box>
+                                                </Collapse>
+                                            </Box>
+                                        </Box>
+                                    ) : (
+                                        /* CHẾ ĐỘ SỬA TẠI CHỖ + XEM TRƯỚC KATEX */
+                                        <Box display="flex" flexDirection="column" gap={1.5}>
+                                            <TextField
+                                                fullWidth
+                                                multiline
+                                                minRows={2}
+                                                size="small"
+                                                label="Nội dung câu hỏi (dùng $...$ cho công thức LaTeX)"
+                                                value={q.content}
+                                                onChange={(e) => updateQuestion(qIdx, { content: e.target.value })}
+                                            />
+                                            <Box sx={{ p: 1.2, bgcolor: '#f5f5f5', borderRadius: 1.5, fontSize: '0.92rem' }}>
+                                                <Typography variant="caption" color="textSecondary" display="block" mb={0.5}>
+                                                    Xem trước công thức:
+                                                </Typography>
+                                                <MathText text={q.content} />
+                                            </Box>
+
+                                            {(q.question_type === 'MCQ' || q.question_type === 'TF') && (
+                                                <Box display="flex" flexDirection="column" gap={1}>
+                                                    <Typography variant="caption" fontWeight="bold" color="textSecondary">
+                                                        {q.question_type === 'MCQ'
+                                                            ? 'Chọn 1 đáp án đúng:'
+                                                            : 'Tích chọn các mệnh đề Đúng:'}
+                                                    </Typography>
+                                                    {(q.choices || []).map((c, cIdx) => (
+                                                        <Box key={cIdx} display="flex" alignItems="center" gap={1}>
+                                                            {q.question_type === 'MCQ' ? (
+                                                                <Radio
+                                                                    size="small"
+                                                                    checked={!!c.is_correct}
+                                                                    onChange={() => toggleChoiceCorrect(qIdx, cIdx)}
+                                                                    color="success"
+                                                                />
+                                                            ) : (
+                                                                <Checkbox
+                                                                    size="small"
+                                                                    checked={!!c.is_correct}
+                                                                    onChange={() => toggleChoiceCorrect(qIdx, cIdx)}
+                                                                    color="success"
+                                                                />
+                                                            )}
+                                                            <TextField
+                                                                fullWidth
+                                                                size="small"
+                                                                label={`Phương án ${c.label || cIdx + 1}`}
+                                                                value={c.content}
+                                                                onChange={(e) => updateChoiceContent(qIdx, cIdx, e.target.value)}
+                                                            />
+                                                        </Box>
+                                                    ))}
+                                                </Box>
+                                            )}
+
+                                            {q.question_type === 'SHORT' && (
+                                                <TextField
+                                                    size="small"
+                                                    type="number"
+                                                    label="Đáp án số đúng (dùng dấu chấm thập phân, VD: 2.5)"
+                                                    value={q.short_answer_correct ?? ''}
+                                                    onChange={(e) =>
+                                                        updateQuestion(qIdx, {
+                                                            short_answer_correct:
+                                                                e.target.value === '' ? null : Number(e.target.value),
+                                                        })
+                                                    }
+                                                    sx={{ maxWidth: 320 }}
+                                                />
+                                            )}
+
+                                            <Divider />
+                                            <TextField
+                                                fullWidth
+                                                multiline
+                                                minRows={2}
+                                                size="small"
+                                                label="Lời giải chi tiết"
+                                                value={q.solution || ''}
+                                                onChange={(e) => updateQuestion(qIdx, { solution: e.target.value })}
+                                            />
+                                        </Box>
+                                    )}
+                                </Paper>
+                            );
+                        })}
+                    </Box>
+                )}
+            </DialogContent>
+
+            <DialogActions sx={{ p: 2, bgcolor: '#f5f5f5', justifyContent: 'space-between' }}>
+                {activeStep === 0 ? (
+                    <>
+                        <Button onClick={handleResetAndClose} color="inherit" disabled={generating}>
+                            Đóng
+                        </Button>
+                        <Button
+                            variant="contained"
+                            color="secondary"
+                            startIcon={generating ? <CircularProgress size={18} color="inherit" /> : <AutoAwesomeIcon />}
+                            onClick={handleGenerate}
+                            disabled={generating || totalSelected < 1 || totalSelected > 15}
+                            sx={{ fontWeight: 'bold', px: 3, borderRadius: 3 }}
+                        >
+                            {generating
+                                ? 'Đang tạo đề bằng AI...'
+                                : appendMode
+                                ? `Sinh thêm ${totalSelected} câu`
+                                : `Tạo bản nháp (${totalSelected} câu)`}
+                        </Button>
+                    </>
+                ) : (
+                    <>
+                        <Button
+                            startIcon={<ArrowBackIcon />}
+                            onClick={() => {
+                                setAppendMode(false);
+                                setActiveStep(0);
+                            }}
+                            disabled={saving}
+                        >
+                            Cấu hình lại từ đầu
+                        </Button>
+                        <Button
+                            variant="contained"
+                            color="primary"
+                            startIcon={saving ? <CircularProgress size={18} color="inherit" /> : <SaveIcon />}
+                            onClick={handleSaveExam}
+                            disabled={saving || draftQuestions.length === 0}
+                            sx={{ fontWeight: 'bold', px: 3, borderRadius: 3 }}
+                        >
+                            {saving ? 'Đang lưu...' : 'Lưu vào Kho Đề Cá Nhân'}
+                        </Button>
+                    </>
+                )}
+            </DialogActions>
+        </Dialog>
+    );
+};
+
+export default AIExamGeneratorDialog;

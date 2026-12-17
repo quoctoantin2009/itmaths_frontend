@@ -17,6 +17,8 @@ import AssignmentIcon from '@mui/icons-material/Assignment';
 import EditIcon from '@mui/icons-material/Edit';
 import DeleteIcon from '@mui/icons-material/Delete';
 import ArrowForwardIosIcon from '@mui/icons-material/ArrowForwardIos';
+import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
+import AIExamGeneratorDialog from './AIExamGeneratorDialog';
 
 const PersonalExamManager = () => {
     const navigate = useNavigate();
@@ -30,6 +32,7 @@ const PersonalExamManager = () => {
     const [newFolderName, setNewFolderName] = useState('');
     
     const [openExamModal, setOpenExamModal] = useState(false);
+    const [openAIModal, setOpenAIModal] = useState(false);
     const [examData, setExamData] = useState({ title: '', duration: 45, description: '' });
 
     const [toast, setToast] = useState({ open: false, message: '', type: 'success' });
@@ -106,15 +109,15 @@ const PersonalExamManager = () => {
             display: 'flex', 
             minHeight: '100vh', 
             bgcolor: '#f4f6f8',
-            flexDirection: { xs: 'column', md: 'row' } // 🟢 QUAN TRỌNG: Cột dọc trên Mobile, ngang trên PC
+            flexDirection: { xs: 'column', md: 'row' }
         }}>
             
-            {/* 🟢 KHU VỰC 1: QUẢN LÝ THƯ MỤC (Nằm trên trên Mobile, nằm trái trên PC) */}
+            {/* KHU VỰC 1: QUẢN LÝ THƯ MỤC */}
             <Box sx={{ 
-                width: { xs: '100%', md: '280px' }, // Rộng 100% trên Mobile
+                width: { xs: '100%', md: '280px' },
                 bgcolor: 'white', 
                 borderRight: { xs: 'none', md: '1px solid #e0e0e0' },
-                borderBottom: { xs: '1px solid #e0e0e0', md: 'none' }, // Thêm viền dưới trên mobile
+                borderBottom: { xs: '1px solid #e0e0e0', md: 'none' },
                 p: 2, 
                 display: 'flex', 
                 flexDirection: 'column',
@@ -134,7 +137,6 @@ const PersonalExamManager = () => {
                     Thư mục mới
                 </Button>
 
-                {/* 🟢 Cuộn list thư mục trên Mobile nếu quá nhiều, giữ cố định trên PC */}
                 <List sx={{ flex: 1, overflowY: 'auto', maxHeight: { xs: '150px', md: 'auto' } }}>
                     <ListItem 
                         button 
@@ -161,14 +163,14 @@ const PersonalExamManager = () => {
                 </List>
             </Box>
 
-            {/* 🟢 KHU VỰC 2: MAIN CONTENT (Nằm dưới trên Mobile, nằm phải trên PC) */}
+            {/* KHU VỰC 2: MAIN CONTENT */}
             <Box sx={{ flex: 1, p: { xs: 2, md: 4 }, overflowY: 'auto' }}>
                 <Box sx={{ 
                     display: 'flex', 
                     justifyContent: 'space-between', 
                     alignItems: 'center', 
                     mb: 3,
-                    flexDirection: { xs: 'column', sm: 'row' }, // Tách tiêu đề và nút trên mobile siêu nhỏ
+                    flexDirection: { xs: 'column', sm: 'row' },
                     gap: 2,
                     textAlign: { xs: 'center', sm: 'left' }
                 }}>
@@ -176,16 +178,31 @@ const PersonalExamManager = () => {
                         {selectedFolder ? `📁 ${selectedFolder.name}` : '📁 Các đề nằm ngoài thư mục'}
                     </Typography>
                     
-                    {/* 🟢 Nút Tạo Đề mới được thu gọn trên màn hình cực nhỏ */}
-                    <Button 
-                        variant="contained" 
-                        color="secondary" 
-                        startIcon={<PostAddIcon />} 
-                        onClick={() => setOpenExamModal(true)}
-                        sx={{ px: 3, py: 1, borderRadius: 5, fontWeight: 'bold', width: { xs: '100%', sm: 'auto' } }}
-                    >
-                        TẠO ĐỀ THI MỚI
-                    </Button>
+                    {/* 🟢 ĐÃ CHUYỂN CỤM 2 NÚT LÊN THANH TIÊU ĐỀ */}
+                    <Box sx={{ display: 'flex', gap: 1.5, flexDirection: { xs: 'column', sm: 'row' }, width: { xs: '100%', sm: 'auto' } }}>
+                        <Button 
+                            variant="contained" 
+                            startIcon={<AutoAwesomeIcon />} 
+                            onClick={() => setOpenAIModal(true)}
+                            sx={{ 
+                                px: 3, py: 1, borderRadius: 5, fontWeight: 'bold',
+                                bgcolor: '#673ab7', '&:hover': { bgcolor: '#512da8' },
+                                width: { xs: '100%', sm: 'auto' } 
+                            }}
+                        >
+                            TẠO ĐỀ BẰNG AI
+                        </Button>
+
+                        <Button 
+                            variant="contained" 
+                            color="secondary" 
+                            startIcon={<PostAddIcon />} 
+                            onClick={() => setOpenExamModal(true)}
+                            sx={{ px: 3, py: 1, borderRadius: 5, fontWeight: 'bold', width: { xs: '100%', sm: 'auto' } }}
+                        >
+                            TẠO ĐỀ THI MỚI
+                        </Button>
+                    </Box>
                 </Box>
 
                 {loading ? (
@@ -194,12 +211,12 @@ const PersonalExamManager = () => {
                     <Paper sx={{ p: { xs: 3, md: 5 }, textAlign: 'center', borderRadius: 4, bgcolor: 'transparent', border: '2px dashed #ccc' }}>
                         <AssignmentIcon sx={{ fontSize: 60, color: '#bdc3c7', mb: 2 }} />
                         <Typography variant="h6" color="textSecondary">Chưa có đề thi nào.</Typography>
-                        <Typography variant="body2" color="textSecondary">Hãy bấm "TẠO ĐỀ THI MỚI" để bắt đầu xây dựng kho dữ liệu.</Typography>
+                        <Typography variant="body2" color="textSecondary">Hãy bấm "TẠO ĐỀ BẰNG AI" hoặc "TẠO ĐỀ THI MỚI" ở góc trên để bắt đầu xây dựng kho dữ liệu.</Typography>
                     </Paper>
                 ) : (
                     <Grid container spacing={2}>
                         {exams.map(exam => (
-                            <Grid item xs={12} sm={6} md={4} lg={3} key={exam.id}> {/* 🟢 1 cột trên ĐT, 2-3 cột trên Tablet, 4 cột trên màn hình rộng */}
+                            <Grid item xs={12} sm={6} md={4} lg={3} key={exam.id}>
                                 <Card sx={{ borderRadius: 3, boxShadow: '0 4px 12px rgba(0,0,0,0.05)', transition: 'transform 0.2s', '&:hover': { transform: 'translateY(-5px)', boxShadow: '0 8px 20px rgba(0,0,0,0.1)' } }}>
                                     <CardContent sx={{ pb: 1 }}>
                                         <Typography variant="h6" fontWeight="bold" noWrap gutterBottom title={exam.title}>
@@ -238,7 +255,7 @@ const PersonalExamManager = () => {
                 )}
             </Box>
 
-            {/* MODALS GIỮ NGUYÊN (Không thay đổi gì vì Material UI đã tự lo responsive cho Dialog) */}
+            {/* MODAL TẠO THƯ MỤC */}
             <Dialog open={openFolderModal} onClose={() => setOpenFolderModal(false)} maxWidth="xs" fullWidth>
                 <DialogTitle fontWeight="bold">Tạo Thư mục mới</DialogTitle>
                 <DialogContent>
@@ -256,6 +273,7 @@ const PersonalExamManager = () => {
                 </DialogActions>
             </Dialog>
 
+            {/* MODAL TẠO ĐỀ THỦ CÔNG */}
             <Dialog open={openExamModal} onClose={() => setOpenExamModal(false)} maxWidth="sm" fullWidth>
                 <DialogTitle fontWeight="bold" sx={{ bgcolor: '#9b59b6', color: 'white' }}>Tạo Đề thi Cá nhân</DialogTitle>
                 <DialogContent sx={{ mt: 2 }}>
@@ -283,6 +301,25 @@ const PersonalExamManager = () => {
                     <Button onClick={handleCreateExam} variant="contained" color="secondary" sx={{ fontWeight: 'bold', px: 3 }}>Lưu Đề Thi</Button>
                 </DialogActions>
             </Dialog>
+
+            {/* 🟢 ĐÃ ĐƯA DIALOG AI RA NGOÀI SNACKBAR */}
+            <AIExamGeneratorDialog
+                open={openAIModal}
+                onClose={() => setOpenAIModal(false)}
+                folders={folders}
+                defaultFolderId={selectedFolder ? selectedFolder.id : null}
+                showToast={showToast}
+                onSaved={(savedData, savedFolderId) => {
+                    if (savedFolderId && (!selectedFolder || selectedFolder.id !== savedFolderId)) {
+                        const target = folders.find((f) => f.id === savedFolderId);
+                        if (target) {
+                            setSelectedFolder(target);
+                            return;
+                        }
+                    }
+                    fetchExams(selectedFolder ? selectedFolder.id : '');
+                }}
+            />
 
             <Snackbar open={toast.open} autoHideDuration={3000} onClose={() => setToast({...toast, open: false})} anchorOrigin={{ vertical: 'top', horizontal: 'center' }}>
                 <Alert severity={toast.type} variant="filled" sx={{ width: '100%', boxShadow: 3 }}>{toast.message}</Alert>
