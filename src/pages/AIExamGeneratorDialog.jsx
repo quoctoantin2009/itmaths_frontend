@@ -24,6 +24,9 @@ import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import CloseIcon from '@mui/icons-material/Close';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 
+const MAX_QUESTIONS_PER_RUN = 22;
+const MAX_QUESTIONS_PER_BATCH = 12;
+
 const GRADES = [
     { value: 12, label: 'Toán 12' },
     { value: 11, label: 'Toán 11' },
@@ -40,6 +43,13 @@ const INITIAL_MATRIX = {
     SHORT: { NB: 0, TH: 1, VD: 1 },
 };
 
+const DEFAULT_SCORING = {
+    mcq_point: 0.5,
+    tf_mode: 'moet', // 'moet' | 'linear'
+    tf_item_point: 0.25, // 0.25 | 0.5 | 1.0 khi tf_mode === 'linear'
+    short_point: 0.5,
+};
+
 const TYPE_META = {
     MCQ: { label: 'Phần I - Trắc nghiệm', short: 'MCQ', color: 'primary' },
     TF: { label: 'Phần II - Đúng/Sai', short: 'Đúng/Sai', color: 'secondary' },
@@ -50,6 +60,43 @@ const LEVEL_META = {
     NB: { label: 'Nhận biết', color: 'success' },
     TH: { label: 'Thông hiểu', color: 'info' },
     VD: { label: 'Vận dụng', color: 'error' },
+};
+
+// Tự động chia ma trận lớn (13–22 câu) thành các đợt nhỏ (<= 12 câu/đợt) để AI chạy nhanh và không lỗi JSON
+const splitMatrixIntoBatches = (matrix, maxPerBatch = MAX_QUESTIONS_PER_BATCH) => {
+    const emptyMatrix = () => ({
+        MCQ: { NB: 0, TH: 0, VD: 0 },
+        TF: { NB: 0, TH: 0, VD: 0 },
+        SHORT: { NB: 0, TH: 0, VD: 0 },
+    });
+
+    const batches = [];
+    let current = emptyMatrix();
+    let currentCount = 0;
+
+    for (const type of ['MCQ', 'TF', 'SHORT']) {
+        for (const lvl of ['NB', 'TH', 'VD']) {
+            let remaining = Number(matrix[type]?.[lvl]) || 0;
+            while (remaining > 0) {
+                const space = maxPerBatch - currentCount;
+                const take = Math.min(remaining, space);
+                current[type][lvl] += take;
+                currentCount += take;
+                remaining -= take;
+
+                if (currentCount >= maxPerBatch) {
+                    batches.push(current);
+                    current = emptyMatrix();
+                    currentCount = 0;
+                }
+            }
+        }
+    }
+
+    if (currentCount > 0) {
+        batches.push(current);
+    }
+    return batches;
 };
 
 // Xuất bản nháp thành mã LaTeX chuẩn cấu trúc ex_test
@@ -115,16 +162,18 @@ const AIExamGeneratorDialog = ({
     const [realWorldContext, setRealWorldContext] = useState(true);
     const [customNote, setCustomNote] = useState('');
 
-    // Bước 2: Bản nháp đề thi
+    // Bước 2: Bản nháp đề thi & Thang điểm
     const [examTitle, setExamTitle] = useState('');
     const [duration, setDuration] = useState(45);
     const [targetFolderId, setTargetFolderId] = useState(defaultFolderId || '');
+    const [scoringConfig, setScoringConfig] = useState(DEFAULT_SCORING);
     const [draftQuestions, setDraftQuestions] = useState([]);
     const [editingIdx, setEditingIdx] = useState(null);
     const [openSolutions, setOpenSolutions] = useState({});
 
     // Trạng thái gọi API
     const [generating, setGenerating] = useState(false);
+    const [progressText, setProgressText] = useState('');
     const [saving, setSaving] = useState(false);
     const [errorMsg, setErrorMsg] = useState('');
 
@@ -160,8 +209,29 @@ const AIExamGeneratorDialog = ({
         }, 0);
     }, [matrix]);
 
+    // Tự động tính tổng điểm dự kiến của bản nháp theo thang điểm giáo viên chọn
+    const scoreSummary = useMemo(() => {
+        let mcqCount = 0;
+        let tfCount = 0;
+        let shortCount = 0;
+        draftQuestions.forEach((q) => {
+            if (q.question_type === 'MCQ') mcqCount += 1;
+            else if (q.question_type === 'TF') tfCount += 1;
+            else if (q.question_type === 'SHORT') shortCount += 1;
+        });
+
+        const mcqPt = Math.max(0, parseFloat(scoringConfig.mcq_point) || 0);
+        const shortPt = Math.max(0, parseFloat(scoringConfig.short_point) || 0);
+        const tfMaxPerQ = scoringConfig.tf_mode === 'linear'
+            ? Math.max(0, parseFloat(scoringConfig.tf_item_point) || 0) * 4
+            : 1.0;
+
+        const total = Number((mcqCount * mcqPt + tfCount * tfMaxPerQ + shortCount * shortPt).toFixed(2));
+        return { mcqCount, tfCount, shortCount, total };
+    }, [draftQuestions, scoringConfig]);
+
     const handleMatrixChange = (type, level, rawValue) => {
-        const val = Math.max(0, Math.min(15, parseInt(rawValue, 10) || 0));
+        const val = Math.max(0, Math.min(MAX_QUESTIONS_PER_RUN, parseInt(rawValue, 10) || 0));
         setMatrix((prev) => ({
             ...prev,
             [type]: { ...prev[type], [level]: val },
@@ -176,6 +246,7 @@ const AIExamGeneratorDialog = ({
                 SHORT: { NB: 0, TH: 1, VD: 0 },
             });
             setDuration(15);
+            setScoringConfig({ mcq_point: 0.5, tf_mode: 'moet', tf_item_point: 0.25, short_point: 0.5 });
         } else if (presetName === '45p') {
             setMatrix({
                 MCQ: { NB: 3, TH: 3, VD: 0 },
@@ -183,6 +254,15 @@ const AIExamGeneratorDialog = ({
                 SHORT: { NB: 0, TH: 2, VD: 2 },
             });
             setDuration(45);
+            setScoringConfig({ mcq_point: 0.5, tf_mode: 'moet', tf_item_point: 0.25, short_point: 0.5 });
+        } else if (presetName === 'gdpt2018') {
+            setMatrix({
+                MCQ: { NB: 6, TH: 4, VD: 2 },
+                TF: { NB: 0, TH: 2, VD: 2 },
+                SHORT: { NB: 0, TH: 2, VD: 4 },
+            });
+            setDuration(90);
+            setScoringConfig({ mcq_point: 0.25, tf_mode: 'moet', tf_item_point: 0.25, short_point: 0.5 });
         } else if (presetName === 'tf_short') {
             setMatrix({
                 MCQ: { NB: 0, TH: 0, VD: 0 },
@@ -190,6 +270,7 @@ const AIExamGeneratorDialog = ({
                 SHORT: { NB: 0, TH: 2, VD: 2 },
             });
             setDuration(45);
+            setScoringConfig({ mcq_point: 0.5, tf_mode: 'moet', tf_item_point: 0.25, short_point: 0.5 });
         }
     };
 
@@ -199,37 +280,56 @@ const AIExamGeneratorDialog = ({
             setErrorMsg('Vui lòng chọn hoặc nhập tên chuyên đề cần tạo đề.');
             return;
         }
-        if (totalSelected < 1 || totalSelected > 15) {
-            setErrorMsg('Mỗi lượt tạo cần chọn từ 1 đến 15 câu (có thể bấm "Sinh thêm câu" sau để ghép thành đề lớn hơn).');
+        if (totalSelected < 1 || totalSelected > MAX_QUESTIONS_PER_RUN) {
+            setErrorMsg(`Mỗi lượt tạo cần chọn từ 1 đến ${MAX_QUESTIONS_PER_RUN} câu.`);
             return;
         }
 
+        const batches = splitMatrixIntoBatches(matrix, MAX_QUESTIONS_PER_BATCH);
         setGenerating(true);
-        try {
-            const res = await axiosClient.post(
-                '/ai/generate-exam-draft/',
-                {
-                    grade,
-                    topic_name: topicName.trim(),
-                    real_world_context: realWorldContext,
-                    custom_note: customNote.trim(),
-                    matrix,
-                },
-                { timeout: 90000 }
-            );
+        setProgressText('');
 
-            const newQuestions = res.data?.questions || [];
-            if (newQuestions.length === 0) {
+        try {
+            const allNewQuestions = [];
+            let suggestedTitle = '';
+
+            for (let i = 0; i < batches.length; i++) {
+                if (batches.length > 1) {
+                    setProgressText(`Đang tạo đợt ${i + 1}/${batches.length} để đảm bảo tốc độ và độ chính xác...`);
+                } else {
+                    setProgressText(`AI đang biên soạn ${totalSelected} câu hỏi kèm lời giải chi tiết...`);
+                }
+
+                const res = await axiosClient.post(
+                    '/ai/generate-exam-draft/',
+                    {
+                        grade,
+                        topic_name: topicName.trim(),
+                        real_world_context: realWorldContext,
+                        custom_note: customNote.trim(),
+                        matrix: batches[i],
+                    },
+                    { timeout: 90000 }
+                );
+
+                const batchQuestions = res.data?.questions || [];
+                allNewQuestions.push(...batchQuestions);
+                if (!suggestedTitle && res.data?.suggested_title) {
+                    suggestedTitle = res.data.suggested_title;
+                }
+            }
+
+            if (allNewQuestions.length === 0) {
                 setErrorMsg('AI chưa trả về câu hỏi hợp lệ. Bạn vui lòng thử lại.');
                 return;
             }
 
             if (appendMode) {
-                setDraftQuestions((prev) => [...prev, ...newQuestions]);
-                if (showToast) showToast(`Đã sinh thêm ${newQuestions.length} câu hỏi vào bản nháp!`, 'success');
+                setDraftQuestions((prev) => [...prev, ...allNewQuestions]);
+                if (showToast) showToast(`Đã sinh thêm ${allNewQuestions.length} câu hỏi vào bản nháp!`, 'success');
             } else {
-                setDraftQuestions(newQuestions);
-                setExamTitle(res.data?.suggested_title || `Đề ôn tập - ${topicName.trim()}`);
+                setDraftQuestions(allNewQuestions);
+                setExamTitle(suggestedTitle || `Đề ôn tập - ${topicName.trim()}`);
                 setOpenSolutions({});
                 setEditingIdx(null);
             }
@@ -240,11 +340,12 @@ const AIExamGeneratorDialog = ({
             const msg =
                 err.response?.data?.error ||
                 (err.code === 'ECONNABORTED'
-                    ? 'AI xử lý quá lâu. Hãy thử giảm số câu mỗi lượt xuống 6–10 câu.'
+                    ? 'AI xử lý quá lâu. Vui lòng thử bấm tạo lại.'
                     : 'Không thể kết nối AI tạo đề. Vui lòng thử lại.');
             setErrorMsg(msg);
         } finally {
             setGenerating(false);
+            setProgressText('');
         }
     };
 
@@ -267,6 +368,12 @@ const AIExamGeneratorDialog = ({
                 duration: Number(duration) || 45,
                 folder_id: targetFolderId || null,
                 topic_id: selectedTopicObj?.id || null,
+                scoring_config: {
+                    mcq_point: Math.max(0, parseFloat(scoringConfig.mcq_point) || 0.5),
+                    tf_mode: scoringConfig.tf_mode,
+                    tf_item_point: Math.max(0, parseFloat(scoringConfig.tf_item_point) || 0.25),
+                    short_point: Math.max(0, parseFloat(scoringConfig.short_point) || 0.5),
+                },
                 questions: draftQuestions,
             });
 
@@ -304,6 +411,7 @@ const AIExamGeneratorDialog = ({
         setDraftQuestions([]);
         setEditingIdx(null);
         setErrorMsg('');
+        setProgressText('');
         onClose();
     };
 
@@ -383,7 +491,7 @@ const AIExamGeneratorDialog = ({
                         <StepLabel>1. Chọn Ma trận đề thi</StepLabel>
                     </Step>
                     <Step>
-                        <StepLabel>2. Duyệt công thức, Chỉnh sửa & Lưu kho</StepLabel>
+                        <StepLabel>2. Duyệt công thức, Thang điểm & Lưu kho</StepLabel>
                     </Step>
                 </Stepper>
             </Box>
@@ -485,6 +593,7 @@ const AIExamGeneratorDialog = ({
                             </Typography>
                             <Chip label="Kiểm tra 15 phút (6 câu)" onClick={() => applyPreset('15p')} clickable size="small" color="primary" variant="outlined" />
                             <Chip label="Kiểm tra 45 phút (12 câu)" onClick={() => applyPreset('45p')} clickable size="small" color="secondary" variant="outlined" />
+                            <Chip label="Đề chuẩn GDPT 2018 (22 câu)" onClick={() => applyPreset('gdpt2018')} clickable size="small" color="success" variant="outlined" />
                             <Chip label="Chỉ Đúng/Sai & Trả lời ngắn (8 câu)" onClick={() => applyPreset('tf_short')} clickable size="small" color="warning" variant="outlined" />
                         </Box>
 
@@ -517,7 +626,7 @@ const AIExamGeneratorDialog = ({
                                                             size="small"
                                                             value={row[lvl]}
                                                             onChange={(e) => handleMatrixChange(type, lvl, e.target.value)}
-                                                            inputProps={{ min: 0, max: 15, style: { textAlign: 'center', padding: '6px' } }}
+                                                            inputProps={{ min: 0, max: MAX_QUESTIONS_PER_RUN, style: { textAlign: 'center', padding: '6px' } }}
                                                             sx={{ width: 68 }}
                                                         />
                                                     </TableCell>
@@ -544,8 +653,8 @@ const AIExamGeneratorDialog = ({
                                 label="Ưu tiên lồng ghép bài toán thực tế (ở mức Thông hiểu / Vận dụng)"
                             />
                             <Chip
-                                label={`Tổng lượt này: ${totalSelected} / 15 câu`}
-                                color={totalSelected >= 1 && totalSelected <= 15 ? 'success' : 'error'}
+                                label={`Tổng lượt này: ${totalSelected} / ${MAX_QUESTIONS_PER_RUN} câu`}
+                                color={totalSelected >= 1 && totalSelected <= MAX_QUESTIONS_PER_RUN ? 'success' : 'error'}
                                 sx={{ fontWeight: 'bold' }}
                             />
                         </Box>
@@ -564,15 +673,16 @@ const AIExamGeneratorDialog = ({
 
                         {generating && (
                             <Alert severity="info" icon={<CircularProgress size={20} />}>
-                                AI đang biên soạn <b>{totalSelected} câu hỏi</b> kèm lời giải chi tiết và tự kiểm tra phép tính (thường mất 10–25 giây)...
+                                {progressText || `AI đang biên soạn ${totalSelected} câu hỏi kèm lời giải chi tiết...`}
                             </Alert>
                         )}
                     </Box>
                 )}
 
-                {/* ==================== BƯỚC 2: DUYỆT & SỬA ==================== */}
+                {/* ==================== BƯỚC 2: DUYỆT, THANG ĐIỂM & LƯU ==================== */}
                 {activeStep === 1 && (
                     <Box display="flex" flexDirection="column" gap={2}>
+                        {/* Thông tin chung đề thi */}
                         <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, bgcolor: 'white' }}>
                             <Grid container spacing={2} alignItems="center">
                                 <Grid item xs={12} sm={6}>
@@ -613,6 +723,97 @@ const AIExamGeneratorDialog = ({
                                             </MenuItem>
                                         ))}
                                     </TextField>
+                                </Grid>
+                            </Grid>
+
+                            <Divider sx={{ my: 2 }} />
+
+                            {/* Cấu hình thang điểm linh hoạt */}
+                            <Box display="flex" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1} mb={1.5}>
+                                <Typography variant="subtitle2" fontWeight="bold" color="primary">
+                                    Cấu hình thang điểm cho đề thi này
+                                </Typography>
+                                <Chip
+                                    label={`Tổng điểm dự kiến: ${scoreSummary.total} điểm`}
+                                    color={scoreSummary.total === 10 ? 'success' : 'warning'}
+                                    size="small"
+                                    sx={{ fontWeight: 'bold' }}
+                                />
+                            </Box>
+
+                            <Grid container spacing={1.5} alignItems="center">
+                                <Grid item xs={12} sm={3}>
+                                    <TextField
+                                        fullWidth
+                                        size="small"
+                                        type="number"
+                                        label={`Trắc nghiệm (${scoreSummary.mcqCount} câu)`}
+                                        value={scoringConfig.mcq_point}
+                                        onChange={(e) =>
+                                            setScoringConfig((prev) => ({ ...prev, mcq_point: e.target.value }))
+                                        }
+                                        inputProps={{ min: 0, step: 0.05 }}
+                                        helperText="Mặc định 0.5 đ/câu"
+                                    />
+                                </Grid>
+
+                                <Grid item xs={12} sm={scoringConfig.tf_mode === 'linear' ? 4 : 6}>
+                                    <TextField
+                                        select
+                                        fullWidth
+                                        size="small"
+                                        label={`Cách chấm Đúng/Sai (${scoreSummary.tfCount} câu)`}
+                                        value={scoringConfig.tf_mode}
+                                        onChange={(e) =>
+                                            setScoringConfig((prev) => ({ ...prev, tf_mode: e.target.value }))
+                                        }
+                                        helperText={
+                                            scoringConfig.tf_mode === 'moet'
+                                                ? '1 ý: 0.1 | 2 ý: 0.25 | 3 ý: 0.5 | 4 ý: 1.0'
+                                                : 'Tính đều điểm cho mỗi ý đúng'
+                                        }
+                                    >
+                                        <MenuItem value="moet">Chuẩn Bộ GD&ĐT (0.1 / 0.25 / 0.5 / 1.0)</MenuItem>
+                                        <MenuItem value="linear">Tính đều theo từng ý đúng</MenuItem>
+                                    </TextField>
+                                </Grid>
+
+                                {scoringConfig.tf_mode === 'linear' && (
+                                    <Grid item xs={12} sm={2}>
+                                        <TextField
+                                            select
+                                            fullWidth
+                                            size="small"
+                                            label="Điểm / ý"
+                                            value={scoringConfig.tf_item_point}
+                                            onChange={(e) =>
+                                                setScoringConfig((prev) => ({
+                                                    ...prev,
+                                                    tf_item_point: Number(e.target.value),
+                                                }))
+                                            }
+                                            helperText="Mỗi ý đúng"
+                                        >
+                                            <MenuItem value={0.25}>0.25 điểm</MenuItem>
+                                            <MenuItem value={0.5}>0.5 điểm</MenuItem>
+                                            <MenuItem value={1}>1.0 điểm</MenuItem>
+                                        </TextField>
+                                    </Grid>
+                                )}
+
+                                <Grid item xs={12} sm={3}>
+                                    <TextField
+                                        fullWidth
+                                        size="small"
+                                        type="number"
+                                        label={`Trả lời ngắn (${scoreSummary.shortCount} câu)`}
+                                        value={scoringConfig.short_point}
+                                        onChange={(e) =>
+                                            setScoringConfig((prev) => ({ ...prev, short_point: e.target.value }))
+                                        }
+                                        inputProps={{ min: 0, step: 0.05 }}
+                                        helperText="Mặc định 0.5 đ/câu"
+                                    />
                                 </Grid>
                             </Grid>
 
@@ -891,7 +1092,7 @@ const AIExamGeneratorDialog = ({
                             color="secondary"
                             startIcon={generating ? <CircularProgress size={18} color="inherit" /> : <AutoAwesomeIcon />}
                             onClick={handleGenerate}
-                            disabled={generating || totalSelected < 1 || totalSelected > 15}
+                            disabled={generating || totalSelected < 1 || totalSelected > MAX_QUESTIONS_PER_RUN}
                             sx={{ fontWeight: 'bold', px: 3, borderRadius: 3 }}
                         >
                             {generating
