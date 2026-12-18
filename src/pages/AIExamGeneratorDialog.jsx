@@ -527,65 +527,70 @@ const AIExamGeneratorDialog = ({
                             </Alert>
                         )}
 
-                        <Grid container spacing={2}>
-                            <Grid item xs={12} sm={4}>
-                                <TextField
-                                    select
-                                    fullWidth
-                                    size="small"
-                                    label="Khối lớp"
-                                    value={grade}
-                                    onChange={(e) => {
-                                        setGrade(Number(e.target.value));
-                                        setSelectedTopicObj(null);
-                                    }}
-                                    sx={{ bgcolor: 'white' }}
-                                >
-                                    {GRADES.map((g) => (
-                                        <MenuItem key={g.value} value={g.value}>
-                                            {g.label}
-                                        </MenuItem>
-                                    ))}
-                                </TextField>
-                            </Grid>
+                        <Box
+                            sx={{
+                                display: 'flex',
+                                flexDirection: { xs: 'column', sm: 'row' },
+                                gap: 2,
+                                width: '100%',
+                            }}
+                        >
+                            <TextField
+                                select
+                                size="small"
+                                label="Khối lớp"
+                                value={grade}
+                                onChange={(e) => {
+                                    setGrade(Number(e.target.value));
+                                    setSelectedTopicObj(null);
+                                }}
+                                sx={{ bgcolor: 'white', width: { xs: '100%', sm: 160 }, flexShrink: 0 }}
+                            >
+                                {GRADES.map((g) => (
+                                    <MenuItem key={g.value} value={g.value}>
+                                        {g.label}
+                                    </MenuItem>
+                                ))}
+                            </TextField>
 
-                            <Grid item xs={12} sm={8}>
-                                <Autocomplete
-                                    freeSolo
-                                    size="small"
-                                    options={topicsList}
-                                    getOptionLabel={(option) =>
-                                        typeof option === 'string' ? option : option.title || ''
+                            <Autocomplete
+                                freeSolo
+                                fullWidth
+                                size="small"
+                                options={topicsList}
+                                getOptionLabel={(option) =>
+                                    typeof option === 'string' ? option : option.title || ''
+                                }
+                                value={selectedTopicObj}
+                                inputValue={topicName}
+                                onChange={(_, newValue) => {
+                                    if (typeof newValue === 'string') {
+                                        setSelectedTopicObj(null);
+                                        setTopicName(newValue);
+                                    } else if (newValue && newValue.title) {
+                                        setSelectedTopicObj(newValue);
+                                        setTopicName(newValue.title);
+                                    } else {
+                                        setSelectedTopicObj(null);
+                                        setTopicName('');
                                     }
-                                    value={selectedTopicObj}
-                                    inputValue={topicName}
-                                    onChange={(_, newValue) => {
-                                        if (typeof newValue === 'string') {
-                                            setSelectedTopicObj(null);
-                                            setTopicName(newValue);
-                                        } else if (newValue && newValue.title) {
-                                            setSelectedTopicObj(newValue);
-                                            setTopicName(newValue.title);
-                                        } else {
-                                            setSelectedTopicObj(null);
-                                            setTopicName('');
-                                        }
-                                    }}
-                                    onInputChange={(_, newInputValue) => {
-                                        setTopicName(newInputValue);
-                                    }}
-                                    renderInput={(params) => (
-                                        <TextField
-                                            {...params}
-                                            required
-                                            label="Chuyên đề / Chủ đề kiến thức"
-                                            placeholder="Chọn chuyên đề có sẵn hoặc gõ tên bài học bất kỳ..."
-                                            sx={{ bgcolor: 'white' }}
-                                        />
-                                    )}
-                                />
-                            </Grid>
-                        </Grid>
+                                }}
+                                onInputChange={(_, newInputValue) => {
+                                    setTopicName(newInputValue);
+                                }}
+                                sx={{ flex: 1, minWidth: 0 }}
+                                renderInput={(params) => (
+                                    <TextField
+                                        {...params}
+                                        required
+                                        fullWidth
+                                        label="Chuyên đề / Chủ đề kiến thức"
+                                        placeholder="Chọn chuyên đề có sẵn hoặc gõ tên bài học bất kỳ..."
+                                        sx={{ bgcolor: 'white' }}
+                                    />
+                                )}
+                            />
+                        </Box>
 
                         <Box display="flex" alignItems="center" flexWrap="wrap" gap={1}>
                             <Typography variant="body2" fontWeight="bold" color="textSecondary">
