@@ -9,7 +9,7 @@ import {
     TableContainer, TableHead, TableRow, Paper, Switch,
     FormControlLabel, Chip, Alert, CircularProgress,
     IconButton, Divider, Collapse, Radio, Checkbox,
-    Tooltip, Autocomplete, Stack
+    Tooltip, Stack, ToggleButton, ToggleButtonGroup
 } from '@mui/material';
 
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
@@ -17,6 +17,7 @@ import EditIcon from '@mui/icons-material/Edit';
 import DeleteIcon from '@mui/icons-material/Delete';
 import CheckIcon from '@mui/icons-material/Check';
 import AddCircleOutlineIcon from '@mui/icons-material/AddCircleOutline';
+import AddIcon from '@mui/icons-material/Add';
 import SaveIcon from '@mui/icons-material/Save';
 import DownloadIcon from '@mui/icons-material/Download';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
@@ -45,8 +46,8 @@ const INITIAL_MATRIX = {
 
 const DEFAULT_SCORING = {
     mcq_point: 0.5,
-    tf_mode: 'moet', // 'moet' | 'linear'
-    tf_item_point: 0.25, // 0.25 | 0.5 | 1.0 khi tf_mode === 'linear'
+    tf_mode: 'moet',
+    tf_item_point: 0.25,
     short_point: 0.5,
 };
 
@@ -62,15 +63,15 @@ const LEVEL_META = {
     VD: { label: 'Vận dụng', color: 'error' },
 };
 
-// Tự động chia ma trận lớn (13–22 câu) thành các đợt nhỏ (<= 12 câu/đợt) để AI chạy nhanh và không lỗi JSON
-const splitMatrixIntoBatches = (matrix, maxPerBatch = MAX_QUESTIONS_PER_BATCH) => {
+// Chia ma trận và phân bổ chuyên đề thành các đợt nhỏ (<= 12 câu/đợt)
+const splitWorkIntoBatches = (matrix, topicItems, maxPerBatch = MAX_QUESTIONS_PER_BATCH) => {
     const emptyMatrix = () => ({
         MCQ: { NB: 0, TH: 0, VD: 0 },
         TF: { NB: 0, TH: 0, VD: 0 },
         SHORT: { NB: 0, TH: 0, VD: 0 },
     });
 
-    const batches = [];
+    const matrixBatches = [];
     let current = emptyMatrix();
     let currentCount = 0;
 
@@ -85,21 +86,39 @@ const splitMatrixIntoBatches = (matrix, maxPerBatch = MAX_QUESTIONS_PER_BATCH) =
                 remaining -= take;
 
                 if (currentCount >= maxPerBatch) {
-                    batches.push(current);
+                    matrixBatches.push({ matrix: current, total: currentCount });
                     current = emptyMatrix();
                     currentCount = 0;
                 }
             }
         }
     }
-
     if (currentCount > 0) {
-        batches.push(current);
+        matrixBatches.push({ matrix: current, total: currentCount });
     }
-    return batches;
+
+    const topicQueue = topicItems
+        .map((t) => ({ topic: t.title, remaining: Number(t.count) || 0 }))
+        .filter((t) => t.topic && t.remaining > 0);
+
+    return matrixBatches.map((b) => {
+        let need = b.total;
+        const allocations = [];
+        for (const t of topicQueue) {
+            if (need <= 0) break;
+            if (t.remaining <= 0) continue;
+            const take = Math.min(need, t.remaining);
+            allocations.push({ topic: t.topic, count: take });
+            t.remaining -= take;
+            need -= take;
+        }
+        return {
+            matrix: b.matrix,
+            topic_allocations: allocations,
+        };
+    });
 };
 
-// Xuất bản nháp thành mã LaTeX chuẩn cấu trúc ex_test
 const buildLatexSource = (title, questions) => {
     const lines = [
         `% ==================================================`,
@@ -153,11 +172,15 @@ const AIExamGeneratorDialog = ({
     const [activeStep, setActiveStep] = useState(0);
     const [appendMode, setAppendMode] = useState(false);
 
-    // Bước 1: Cấu hình Ma trận
+    // Bước 1: Cấu hình Khối lớp, 2 chế độ chọn Chuyên đề & Ma trận
     const [grade, setGrade] = useState(12);
     const [topicsList, setTopicsList] = useState([]);
-    const [selectedTopicObj, setSelectedTopicObj] = useState(null);
-    const [topicName, setTopicName] = useState('');
+    const [loadingTopics, setLoadingTopics] = useState(false);
+    const [topicMode, setTopicMode] = useState('preset'); // 'preset' | 'custom'
+    const [selectedTopicId, setSelectedTopicId] = useState('');
+    const [customTopicText, setCustomTopicText] = useState('');
+    const [topicCountInput, setTopicCountInput] = useState(4);
+    const [selectedTopics, setSelectedTopics] = useState([]); // [{ id, title, count }]
     const [matrix, setMatrix] = useState(INITIAL_MATRIX);
     const [realWorldContext, setRealWorldContext] = useState(true);
     const [customNote, setCustomNote] = useState('');
@@ -187,6 +210,7 @@ const AIExamGeneratorDialog = ({
     useEffect(() => {
         if (!open) return;
         let cancelled = false;
+        setLoadingTopics(true);
         axiosClient
             .get(`/topics/?grade=${grade}`)
             .then((res) => {
@@ -196,6 +220,9 @@ const AIExamGeneratorDialog = ({
             })
             .catch(() => {
                 if (!cancelled) setTopicsList([]);
+            })
+            .finally(() => {
+                if (!cancelled) setLoadingTopics(false);
             });
         return () => {
             cancelled = true;
@@ -209,7 +236,10 @@ const AIExamGeneratorDialog = ({
         }, 0);
     }, [matrix]);
 
-    // Tự động tính tổng điểm dự kiến của bản nháp theo thang điểm giáo viên chọn
+    const totalTopicQuestions = useMemo(() => {
+        return selectedTopics.reduce((sum, t) => sum + (Number(t.count) || 0), 0);
+    }, [selectedTopics]);
+
     const scoreSummary = useMemo(() => {
         let mcqCount = 0;
         let tfCount = 0;
@@ -230,6 +260,50 @@ const AIExamGeneratorDialog = ({
         return { mcqCount, tfCount, shortCount, total };
     }, [draftQuestions, scoringConfig]);
 
+    // Thêm chuyên đề vào danh sách đã chọn (từ chế độ Có sẵn hoặc Tự gõ)
+    const handleAddCurrentTopic = () => {
+        let title = '';
+        let topicId = null;
+
+        if (topicMode === 'preset') {
+            const found = topicsList.find((t) => String(t.id) === String(selectedTopicId));
+            if (!found) return;
+            title = found.title;
+            topicId = found.id;
+        } else {
+            title = customTopicText.trim();
+            if (!title) return;
+        }
+
+        const countVal = Math.max(1, Math.min(MAX_QUESTIONS_PER_RUN, parseInt(topicCountInput, 10) || 1));
+
+        setSelectedTopics((prev) => {
+            const existingIdx = prev.findIndex((t) => t.title.toLowerCase() === title.toLowerCase());
+            if (existingIdx >= 0) {
+                return prev.map((t, i) => (i === existingIdx ? { ...t, count: countVal } : t));
+            }
+            return [...prev, { id: topicId, title, count: countVal }];
+        });
+
+        // Reset ô nhập và tự gợi ý số câu còn lại cho lần thêm kế tiếp
+        if (topicMode === 'preset') setSelectedTopicId('');
+        else setCustomTopicText('');
+
+        const nextRemaining = Math.max(1, totalSelected - (totalTopicQuestions + countVal));
+        setTopicCountInput(nextRemaining);
+    };
+
+    const handleTopicCountChange = (idx, rawValue) => {
+        const val = Math.max(1, Math.min(MAX_QUESTIONS_PER_RUN, parseInt(rawValue, 10) || 1));
+        setSelectedTopics((prev) =>
+            prev.map((t, i) => (i === idx ? { ...t, count: val } : t))
+        );
+    };
+
+    const handleRemoveTopic = (idx) => {
+        setSelectedTopics((prev) => prev.filter((_, i) => i !== idx));
+    };
+
     const handleMatrixChange = (type, level, rawValue) => {
         const val = Math.max(0, Math.min(MAX_QUESTIONS_PER_RUN, parseInt(rawValue, 10) || 0));
         setMatrix((prev) => ({
@@ -239,6 +313,7 @@ const AIExamGeneratorDialog = ({
     };
 
     const applyPreset = (presetName) => {
+        let newTotal = 6;
         if (presetName === '15p') {
             setMatrix({
                 MCQ: { NB: 2, TH: 2, VD: 0 },
@@ -247,6 +322,7 @@ const AIExamGeneratorDialog = ({
             });
             setDuration(15);
             setScoringConfig({ mcq_point: 0.5, tf_mode: 'moet', tf_item_point: 0.25, short_point: 0.5 });
+            newTotal = 6;
         } else if (presetName === '45p') {
             setMatrix({
                 MCQ: { NB: 3, TH: 3, VD: 0 },
@@ -255,6 +331,7 @@ const AIExamGeneratorDialog = ({
             });
             setDuration(45);
             setScoringConfig({ mcq_point: 0.5, tf_mode: 'moet', tf_item_point: 0.25, short_point: 0.5 });
+            newTotal = 12;
         } else if (presetName === 'gdpt2018') {
             setMatrix({
                 MCQ: { NB: 6, TH: 4, VD: 2 },
@@ -263,6 +340,7 @@ const AIExamGeneratorDialog = ({
             });
             setDuration(90);
             setScoringConfig({ mcq_point: 0.25, tf_mode: 'moet', tf_item_point: 0.25, short_point: 0.5 });
+            newTotal = 22;
         } else if (presetName === 'tf_short') {
             setMatrix({
                 MCQ: { NB: 0, TH: 0, VD: 0 },
@@ -271,13 +349,37 @@ const AIExamGeneratorDialog = ({
             });
             setDuration(45);
             setScoringConfig({ mcq_point: 0.5, tf_mode: 'moet', tf_item_point: 0.25, short_point: 0.5 });
+            newTotal = 8;
+        }
+
+        if (selectedTopics.length === 1) {
+            setSelectedTopics((prev) => [{ ...prev[0], count: newTotal }]);
+        } else if (selectedTopics.length === 0) {
+            setTopicCountInput(newTotal);
         }
     };
 
     const handleGenerate = async () => {
         setErrorMsg('');
-        if (!topicName.trim()) {
-            setErrorMsg('Vui lòng chọn hoặc nhập tên chuyên đề cần tạo đề.');
+
+        // Nếu giáo viên đã chọn/gõ chuyên đề nhưng quên bấm nút "Thêm", tự động lấy luôn
+        let effectiveTopics = [...selectedTopics];
+        if (effectiveTopics.length === 0) {
+            if (topicMode === 'preset' && selectedTopicId) {
+                const found = topicsList.find((t) => String(t.id) === String(selectedTopicId));
+                if (found) {
+                    effectiveTopics = [{ id: found.id, title: found.title, count: totalSelected }];
+                    setSelectedTopics(effectiveTopics);
+                }
+            } else if (topicMode === 'custom' && customTopicText.trim()) {
+                effectiveTopics = [{ id: null, title: customTopicText.trim(), count: totalSelected }];
+                setSelectedTopics(effectiveTopics);
+                setCustomTopicText('');
+            }
+        }
+
+        if (effectiveTopics.length === 0) {
+            setErrorMsg('Vui lòng chọn chuyên đề có sẵn hoặc gõ tên bài học rồi bấm "Thêm".');
             return;
         }
         if (totalSelected < 1 || totalSelected > MAX_QUESTIONS_PER_RUN) {
@@ -285,7 +387,17 @@ const AIExamGeneratorDialog = ({
             return;
         }
 
-        const batches = splitMatrixIntoBatches(matrix, MAX_QUESTIONS_PER_BATCH);
+        const effectiveTopicSum = effectiveTopics.reduce((s, t) => s + (Number(t.count) || 0), 0);
+        if (effectiveTopicSum !== totalSelected) {
+            setErrorMsg(
+                `Tổng số câu theo chuyên đề (${effectiveTopicSum} câu) chưa khớp với Tổng số câu trong Ma trận (${totalSelected} câu). Vui lòng điều chỉnh cho bằng nhau.`
+            );
+            return;
+        }
+
+        const batches = splitWorkIntoBatches(matrix, effectiveTopics, MAX_QUESTIONS_PER_BATCH);
+        const combinedTopicName = effectiveTopics.map((t) => t.title).join(', ');
+
         setGenerating(true);
         setProgressText('');
 
@@ -304,10 +416,11 @@ const AIExamGeneratorDialog = ({
                     '/ai/generate-exam-draft/',
                     {
                         grade,
-                        topic_name: topicName.trim(),
+                        topic_name: combinedTopicName,
+                        topic_allocations: batches[i].topic_allocations,
                         real_world_context: realWorldContext,
                         custom_note: customNote.trim(),
-                        matrix: batches[i],
+                        matrix: batches[i].matrix,
                     },
                     { timeout: 90000 }
                 );
@@ -329,7 +442,7 @@ const AIExamGeneratorDialog = ({
                 if (showToast) showToast(`Đã sinh thêm ${allNewQuestions.length} câu hỏi vào bản nháp!`, 'success');
             } else {
                 setDraftQuestions(allNewQuestions);
-                setExamTitle(suggestedTitle || `Đề ôn tập - ${topicName.trim()}`);
+                setExamTitle(suggestedTitle || `Đề ôn tập Toán ${grade}`);
                 setOpenSolutions({});
                 setEditingIdx(null);
             }
@@ -360,14 +473,17 @@ const AIExamGeneratorDialog = ({
             return;
         }
 
+        const primaryTopicId = selectedTopics.length === 1 ? selectedTopics[0].id : null;
+        const topicSummary = selectedTopics.map((t) => `${t.title} (${t.count} câu)`).join('; ');
+
         setSaving(true);
         try {
             const res = await axiosClient.post('/ai/save-exam-draft/', {
                 title: examTitle.trim(),
-                description: `Biên soạn bằng AI theo ma trận (Toán ${grade} - ${topicName.trim()})`,
+                description: `Biên soạn bằng AI (Toán ${grade}${topicSummary ? ` - ${topicSummary}` : ''})`,
                 duration: Number(duration) || 45,
                 folder_id: targetFolderId || null,
-                topic_id: selectedTopicObj?.id || null,
+                topic_id: primaryTopicId,
                 scoring_config: {
                     mcq_point: Math.max(0, parseFloat(scoringConfig.mcq_point) || 0.5),
                     tf_mode: scoringConfig.tf_mode,
@@ -451,6 +567,9 @@ const AIExamGeneratorDialog = ({
         if (editingIdx === qIdx) setEditingIdx(null);
     };
 
+    const canAddTopic =
+        topicMode === 'preset' ? Boolean(selectedTopicId) : Boolean(customTopicText.trim());
+
     return (
         <Dialog
             open={open}
@@ -488,7 +607,7 @@ const AIExamGeneratorDialog = ({
             <Box sx={{ px: 3, pt: 2, pb: 1, bgcolor: '#faf8ff', borderBottom: '1px solid #ede7f6' }}>
                 <Stepper activeStep={activeStep}>
                     <Step>
-                        <StepLabel>1. Chọn Ma trận đề thi</StepLabel>
+                        <StepLabel>1. Chọn Chuyên đề & Ma trận đề thi</StepLabel>
                     </Step>
                     <Step>
                         <StepLabel>2. Duyệt công thức, Thang điểm & Lưu kho</StepLabel>
@@ -503,9 +622,9 @@ const AIExamGeneratorDialog = ({
                     </Alert>
                 )}
 
-                {/* ==================== BƯỚC 1: MA TRẬN ==================== */}
+                {/* ==================== BƯỚC 1: CHUYÊN ĐỀ & MA TRẬN ==================== */}
                 {activeStep === 0 && (
-                    <Box display="flex" flexDirection="column" gap={2.5}>
+                    <Box display="flex" flexDirection="column" gap={2}>
                         {appendMode && (
                             <Alert
                                 severity="info"
@@ -527,70 +646,186 @@ const AIExamGeneratorDialog = ({
                             </Alert>
                         )}
 
-                        <Box
-                            sx={{
-                                display: 'flex',
-                                flexDirection: { xs: 'column', sm: 'row' },
-                                gap: 2,
-                                width: '100%',
-                            }}
-                        >
-                            <TextField
-                                select
-                                size="small"
-                                label="Khối lớp"
-                                value={grade}
-                                onChange={(e) => {
-                                    setGrade(Number(e.target.value));
-                                    setSelectedTopicObj(null);
+                        {/* Khung chọn Khối lớp + 2 chế độ chọn Chuyên đề */}
+                        <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, bgcolor: 'white' }}>
+                            <Box
+                                sx={{
+                                    display: 'flex',
+                                    flexDirection: { xs: 'column', sm: 'row' },
+                                    gap: 1.5,
+                                    alignItems: { xs: 'stretch', sm: 'center' },
+                                    justifyContent: 'space-between',
+                                    mb: 1.5,
                                 }}
-                                sx={{ bgcolor: 'white', width: { xs: '100%', sm: 160 }, flexShrink: 0 }}
                             >
-                                {GRADES.map((g) => (
-                                    <MenuItem key={g.value} value={g.value}>
-                                        {g.label}
-                                    </MenuItem>
-                                ))}
-                            </TextField>
+                                <TextField
+                                    select
+                                    size="small"
+                                    label="Khối lớp"
+                                    value={grade}
+                                    onChange={(e) => {
+                                        setGrade(Number(e.target.value));
+                                        setSelectedTopics([]);
+                                        setSelectedTopicId('');
+                                        setCustomTopicText('');
+                                    }}
+                                    sx={{ width: { xs: '100%', sm: 150 }, flexShrink: 0 }}
+                                >
+                                    {GRADES.map((g) => (
+                                        <MenuItem key={g.value} value={g.value}>
+                                            {g.label}
+                                        </MenuItem>
+                                    ))}
+                                </TextField>
 
-                            <Autocomplete
-                                freeSolo
-                                fullWidth
-                                size="small"
-                                options={topicsList}
-                                getOptionLabel={(option) =>
-                                    typeof option === 'string' ? option : option.title || ''
-                                }
-                                value={selectedTopicObj}
-                                inputValue={topicName}
-                                onChange={(_, newValue) => {
-                                    if (typeof newValue === 'string') {
-                                        setSelectedTopicObj(null);
-                                        setTopicName(newValue);
-                                    } else if (newValue && newValue.title) {
-                                        setSelectedTopicObj(newValue);
-                                        setTopicName(newValue.title);
-                                    } else {
-                                        setSelectedTopicObj(null);
-                                        setTopicName('');
-                                    }
+                                <ToggleButtonGroup
+                                    size="small"
+                                    color="primary"
+                                    exclusive
+                                    value={topicMode}
+                                    onChange={(_, val) => {
+                                        if (val) setTopicMode(val);
+                                    }}
+                                >
+                                    <ToggleButton value="preset" sx={{ textTransform: 'none', fontWeight: 'bold', px: 2 }}>
+                                        Chọn chuyên đề có sẵn ({topicsList.length})
+                                    </ToggleButton>
+                                    <ToggleButton value="custom" sx={{ textTransform: 'none', fontWeight: 'bold', px: 2 }}>
+                                        Gõ tên bài học bất kỳ
+                                    </ToggleButton>
+                                </ToggleButtonGroup>
+                            </Box>
+
+                            <Box
+                                sx={{
+                                    display: 'flex',
+                                    flexDirection: { xs: 'column', sm: 'row' },
+                                    gap: 1.5,
+                                    width: '100%',
+                                    alignItems: { xs: 'stretch', sm: 'center' },
                                 }}
-                                onInputChange={(_, newInputValue) => {
-                                    setTopicName(newInputValue);
-                                }}
-                                sx={{ flex: 1, minWidth: 0 }}
-                                renderInput={(params) => (
+                            >
+                                {topicMode === 'preset' ? (
                                     <TextField
-                                        {...params}
-                                        required
+                                        select
                                         fullWidth
-                                        label="Chuyên đề / Chủ đề kiến thức"
-                                        placeholder="Chọn chuyên đề có sẵn hoặc gõ tên bài học bất kỳ..."
-                                        sx={{ bgcolor: 'white' }}
+                                        size="small"
+                                        label="Danh sách chuyên đề có sẵn"
+                                        value={selectedTopicId}
+                                        onChange={(e) => setSelectedTopicId(e.target.value)}
+                                        disabled={loadingTopics}
+                                        sx={{ flex: 1 }}
+                                    >
+                                        {loadingTopics ? (
+                                            <MenuItem value="" disabled>
+                                                Đang tải danh sách chuyên đề...
+                                            </MenuItem>
+                                        ) : topicsList.length === 0 ? (
+                                            <MenuItem value="" disabled>
+                                                Chưa có chuyên đề sẵn cho Toán {grade} (hãy chuyển sang "Gõ tên bài học bất kỳ")
+                                            </MenuItem>
+                                        ) : (
+                                            topicsList.map((t) => (
+                                                <MenuItem key={t.id} value={t.id}>
+                                                    {t.title}
+                                                </MenuItem>
+                                            ))
+                                        )}
+                                    </TextField>
+                                ) : (
+                                    <TextField
+                                        fullWidth
+                                        size="small"
+                                        label="Nhập tên bài học / chủ đề bất kỳ"
+                                        placeholder="VD: Nguyên hàm và tích phân, Phương trình mặt phẳng Oxyz..."
+                                        value={customTopicText}
+                                        onChange={(e) => setCustomTopicText(e.target.value)}
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Enter' && customTopicText.trim()) {
+                                                e.preventDefault();
+                                                handleAddCurrentTopic();
+                                            }
+                                        }}
+                                        sx={{ flex: 1 }}
                                     />
                                 )}
-                            />
-                        </Box>
+
+                                <TextField
+                                    type="number"
+                                    size="small"
+                                    label="Số câu"
+                                    value={topicCountInput}
+                                    onChange={(e) =>
+                                        setTopicCountInput(
+                                            Math.max(1, Math.min(MAX_QUESTIONS_PER_RUN, parseInt(e.target.value, 10) || 1))
+                                        )
+                                    }
+                                    inputProps={{ min: 1, max: MAX_QUESTIONS_PER_RUN, style: { textAlign: 'center' } }}
+                                    sx={{ width: { xs: '100%', sm: 95 }, flexShrink: 0 }}
+                                />
+
+                                <Button
+                                    variant="contained"
+                                    color="primary"
+                                    startIcon={<AddIcon />}
+                                    onClick={handleAddCurrentTopic}
+                                    disabled={!canAddTopic}
+                                    sx={{ flexShrink: 0, height: 40, px: 2.5 }}
+                                >
+                                    Thêm
+                                </Button>
+                            </Box>
+                        </Paper>
+
+                        {/* Danh sách các chuyên đề đã chọn + số câu tương ứng */}
+                        {selectedTopics.length > 0 && (
+                            <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2, bgcolor: '#f8f5ff', borderColor: '#d1c4e9' }}>
+                                <Box display="flex" justifyContent="space-between" alignItems="center" mb={1} flexWrap="wrap" gap={1}>
+                                    <Typography variant="body2" fontWeight="bold" color="primary">
+                                        Các chuyên đề đã chọn ({selectedTopics.length} chủ đề):
+                                    </Typography>
+                                    <Chip
+                                        size="small"
+                                        label={`Tổng theo chuyên đề: ${totalTopicQuestions} / ${totalSelected} câu`}
+                                        color={totalTopicQuestions === totalSelected ? 'success' : 'error'}
+                                        sx={{ fontWeight: 'bold' }}
+                                    />
+                                </Box>
+                                <Stack spacing={1}>
+                                    {selectedTopics.map((t, idx) => (
+                                        <Box
+                                            key={`${t.title}-${idx}`}
+                                            sx={{
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                gap: 1.5,
+                                                bgcolor: 'white',
+                                                p: 1,
+                                                px: 1.5,
+                                                borderRadius: 1.5,
+                                                border: '1px solid #e0e0e0',
+                                            }}
+                                        >
+                                            <Typography variant="body2" sx={{ flex: 1, fontWeight: 500 }}>
+                                                {idx + 1}. {t.title}
+                                            </Typography>
+                                            <TextField
+                                                type="number"
+                                                size="small"
+                                                label="Số câu"
+                                                value={t.count}
+                                                onChange={(e) => handleTopicCountChange(idx, e.target.value)}
+                                                inputProps={{ min: 1, max: MAX_QUESTIONS_PER_RUN, style: { textAlign: 'center' } }}
+                                                sx={{ width: 90 }}
+                                            />
+                                            <IconButton size="small" color="error" onClick={() => handleRemoveTopic(idx)}>
+                                                <DeleteIcon fontSize="small" />
+                                            </IconButton>
+                                        </Box>
+                                    ))}
+                                </Stack>
+                            </Paper>
+                        )}
 
                         <Box display="flex" alignItems="center" flexWrap="wrap" gap={1}>
                             <Typography variant="body2" fontWeight="bold" color="textSecondary">
@@ -687,53 +922,54 @@ const AIExamGeneratorDialog = ({
                 {/* ==================== BƯỚC 2: DUYỆT, THANG ĐIỂM & LƯU ==================== */}
                 {activeStep === 1 && (
                     <Box display="flex" flexDirection="column" gap={2}>
-                        {/* Thông tin chung đề thi */}
                         <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, bgcolor: 'white' }}>
-                            <Grid container spacing={2} alignItems="center">
-                                <Grid item xs={12} sm={6}>
-                                    <TextField
-                                        fullWidth
-                                        size="small"
-                                        label="Tên đề thi"
-                                        value={examTitle}
-                                        onChange={(e) => setExamTitle(e.target.value)}
-                                    />
-                                </Grid>
-                                <Grid item xs={6} sm={2}>
-                                    <TextField
-                                        fullWidth
-                                        size="small"
-                                        type="number"
-                                        label="Phút"
-                                        value={duration}
-                                        onChange={(e) => setDuration(e.target.value)}
-                                        inputProps={{ min: 5, max: 180 }}
-                                    />
-                                </Grid>
-                                <Grid item xs={6} sm={4}>
-                                    <TextField
-                                        select
-                                        fullWidth
-                                        size="small"
-                                        label="Lưu vào thư mục"
-                                        value={targetFolderId}
-                                        onChange={(e) => setTargetFolderId(e.target.value)}
-                                    >
-                                        <MenuItem value="">
-                                            <em>Ngoài cùng (Không thư mục)</em>
+                            <Box
+                                sx={{
+                                    display: 'flex',
+                                    flexDirection: { xs: 'column', sm: 'row' },
+                                    gap: 1.5,
+                                    width: '100%',
+                                }}
+                            >
+                                <TextField
+                                    fullWidth
+                                    size="small"
+                                    label="Tên đề thi"
+                                    value={examTitle}
+                                    onChange={(e) => setExamTitle(e.target.value)}
+                                    sx={{ flex: 2 }}
+                                />
+                                <TextField
+                                    size="small"
+                                    type="number"
+                                    label="Phút"
+                                    value={duration}
+                                    onChange={(e) => setDuration(e.target.value)}
+                                    inputProps={{ min: 5, max: 180 }}
+                                    sx={{ width: { xs: '100%', sm: 100 } }}
+                                />
+                                <TextField
+                                    select
+                                    fullWidth
+                                    size="small"
+                                    label="Lưu vào thư mục"
+                                    value={targetFolderId}
+                                    onChange={(e) => setTargetFolderId(e.target.value)}
+                                    sx={{ flex: 1.2 }}
+                                >
+                                    <MenuItem value="">
+                                        <em>Ngoài cùng (Không thư mục)</em>
+                                    </MenuItem>
+                                    {folders.map((f) => (
+                                        <MenuItem key={f.id} value={f.id}>
+                                            📁 {f.name}
                                         </MenuItem>
-                                        {folders.map((f) => (
-                                            <MenuItem key={f.id} value={f.id}>
-                                                📁 {f.name}
-                                            </MenuItem>
-                                        ))}
-                                    </TextField>
-                                </Grid>
-                            </Grid>
+                                    ))}
+                                </TextField>
+                            </Box>
 
                             <Divider sx={{ my: 2 }} />
 
-                            {/* Cấu hình thang điểm linh hoạt */}
                             <Box display="flex" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1} mb={1.5}>
                                 <Typography variant="subtitle2" fontWeight="bold" color="primary">
                                     Cấu hình thang điểm cho đề thi này
@@ -746,81 +982,84 @@ const AIExamGeneratorDialog = ({
                                 />
                             </Box>
 
-                            <Grid container spacing={1.5} alignItems="center">
-                                <Grid item xs={12} sm={3}>
-                                    <TextField
-                                        fullWidth
-                                        size="small"
-                                        type="number"
-                                        label={`Trắc nghiệm (${scoreSummary.mcqCount} câu)`}
-                                        value={scoringConfig.mcq_point}
-                                        onChange={(e) =>
-                                            setScoringConfig((prev) => ({ ...prev, mcq_point: e.target.value }))
-                                        }
-                                        inputProps={{ min: 0, step: 0.05 }}
-                                        helperText="Mặc định 0.5 đ/câu"
-                                    />
-                                </Grid>
+                            <Box
+                                sx={{
+                                    display: 'flex',
+                                    flexDirection: { xs: 'column', sm: 'row' },
+                                    gap: 1.5,
+                                    width: '100%',
+                                }}
+                            >
+                                <TextField
+                                    fullWidth
+                                    size="small"
+                                    type="number"
+                                    label={`Trắc nghiệm (${scoreSummary.mcqCount} câu)`}
+                                    value={scoringConfig.mcq_point}
+                                    onChange={(e) =>
+                                        setScoringConfig((prev) => ({ ...prev, mcq_point: e.target.value }))
+                                    }
+                                    inputProps={{ min: 0, step: 0.05 }}
+                                    helperText="Mặc định 0.5 đ/câu"
+                                    sx={{ flex: 1 }}
+                                />
 
-                                <Grid item xs={12} sm={scoringConfig.tf_mode === 'linear' ? 4 : 6}>
+                                <TextField
+                                    select
+                                    fullWidth
+                                    size="small"
+                                    label={`Cách chấm Đúng/Sai (${scoreSummary.tfCount} câu)`}
+                                    value={scoringConfig.tf_mode}
+                                    onChange={(e) =>
+                                        setScoringConfig((prev) => ({ ...prev, tf_mode: e.target.value }))
+                                    }
+                                    helperText={
+                                        scoringConfig.tf_mode === 'moet'
+                                            ? '1 ý: 0.1 | 2 ý: 0.25 | 3 ý: 0.5 | 4 ý: 1.0'
+                                            : 'Tính đều điểm cho mỗi ý đúng'
+                                    }
+                                    sx={{ flex: 1.8 }}
+                                >
+                                    <MenuItem value="moet">Chuẩn Bộ GD&ĐT (0.1 / 0.25 / 0.5 / 1.0)</MenuItem>
+                                    <MenuItem value="linear">Tính đều theo từng ý đúng</MenuItem>
+                                </TextField>
+
+                                {scoringConfig.tf_mode === 'linear' && (
                                     <TextField
                                         select
                                         fullWidth
                                         size="small"
-                                        label={`Cách chấm Đúng/Sai (${scoreSummary.tfCount} câu)`}
-                                        value={scoringConfig.tf_mode}
+                                        label="Điểm / ý"
+                                        value={scoringConfig.tf_item_point}
                                         onChange={(e) =>
-                                            setScoringConfig((prev) => ({ ...prev, tf_mode: e.target.value }))
+                                            setScoringConfig((prev) => ({
+                                                ...prev,
+                                                tf_item_point: Number(e.target.value),
+                                            }))
                                         }
-                                        helperText={
-                                            scoringConfig.tf_mode === 'moet'
-                                                ? '1 ý: 0.1 | 2 ý: 0.25 | 3 ý: 0.5 | 4 ý: 1.0'
-                                                : 'Tính đều điểm cho mỗi ý đúng'
-                                        }
+                                        helperText="Mỗi ý đúng"
+                                        sx={{ flex: 0.9 }}
                                     >
-                                        <MenuItem value="moet">Chuẩn Bộ GD&ĐT (0.1 / 0.25 / 0.5 / 1.0)</MenuItem>
-                                        <MenuItem value="linear">Tính đều theo từng ý đúng</MenuItem>
+                                        <MenuItem value={0.25}>0.25 điểm</MenuItem>
+                                        <MenuItem value={0.5}>0.5 điểm</MenuItem>
+                                        <MenuItem value={1}>1.0 điểm</MenuItem>
                                     </TextField>
-                                </Grid>
-
-                                {scoringConfig.tf_mode === 'linear' && (
-                                    <Grid item xs={12} sm={2}>
-                                        <TextField
-                                            select
-                                            fullWidth
-                                            size="small"
-                                            label="Điểm / ý"
-                                            value={scoringConfig.tf_item_point}
-                                            onChange={(e) =>
-                                                setScoringConfig((prev) => ({
-                                                    ...prev,
-                                                    tf_item_point: Number(e.target.value),
-                                                }))
-                                            }
-                                            helperText="Mỗi ý đúng"
-                                        >
-                                            <MenuItem value={0.25}>0.25 điểm</MenuItem>
-                                            <MenuItem value={0.5}>0.5 điểm</MenuItem>
-                                            <MenuItem value={1}>1.0 điểm</MenuItem>
-                                        </TextField>
-                                    </Grid>
                                 )}
 
-                                <Grid item xs={12} sm={3}>
-                                    <TextField
-                                        fullWidth
-                                        size="small"
-                                        type="number"
-                                        label={`Trả lời ngắn (${scoreSummary.shortCount} câu)`}
-                                        value={scoringConfig.short_point}
-                                        onChange={(e) =>
-                                            setScoringConfig((prev) => ({ ...prev, short_point: e.target.value }))
-                                        }
-                                        inputProps={{ min: 0, step: 0.05 }}
-                                        helperText="Mặc định 0.5 đ/câu"
-                                    />
-                                </Grid>
-                            </Grid>
+                                <TextField
+                                    fullWidth
+                                    size="small"
+                                    type="number"
+                                    label={`Trả lời ngắn (${scoreSummary.shortCount} câu)`}
+                                    value={scoringConfig.short_point}
+                                    onChange={(e) =>
+                                        setScoringConfig((prev) => ({ ...prev, short_point: e.target.value }))
+                                    }
+                                    inputProps={{ min: 0, step: 0.05 }}
+                                    helperText="Mặc định 0.5 đ/câu"
+                                    sx={{ flex: 1 }}
+                                />
+                            </Box>
 
                             <Stack direction="row" spacing={1} mt={2} flexWrap="wrap" useFlexGap>
                                 <Button
