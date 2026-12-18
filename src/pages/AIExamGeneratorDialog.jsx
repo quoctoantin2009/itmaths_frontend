@@ -37,7 +37,78 @@ const GRADES = [
     { value: 7, label: 'Toán 7' },
     { value: 6, label: 'Toán 6' },
 ];
-
+const DEFAULT_TOPICS_BY_GRADE = {
+    12: [
+        'Ứng dụng đạo hàm để khảo sát và vẽ đồ thị hàm số',
+        'Vectơ và hệ trục tọa độ trong không gian',
+        'Các số đặc trưng đo mức độ phân tán của mẫu số liệu ghép nhóm',
+        'Nguyên hàm và Tích phân',
+        'Phương trình mặt phẳng, đường thẳng và mặt cầu trong không gian (Oxyz)',
+        'Xác suất có điều kiện và Công thức Bayes',
+    ],
+    11: [
+        'Hàm số lượng giác và Phương trình lượng giác',
+        'Dãy số, Cấp số cộng và Cấp số nhân',
+        'Các số đặc trưng đo xu thế trung tâm của mẫu số liệu ghép nhóm',
+        'Quan hệ song song trong không gian',
+        'Giới hạn và Hàm số liên tục',
+        'Hàm số mũ và Hàm số lôgarit',
+        'Quan hệ vuông góc trong không gian',
+        'Các quy tắc tính xác suất',
+        'Đạo hàm',
+    ],
+    10: [
+        'Mệnh đề và Tập hợp',
+        'Bất phương trình và Hệ bất phương trình bậc nhất hai ẩn',
+        'Hệ thức lượng trong tam giác',
+        'Vectơ trong mặt phẳng',
+        'Các số đặc trưng của mẫu số liệu không ghép nhóm',
+        'Hàm số, Đồ thị và Ứng dụng (Hàm số bậc hai)',
+        'Phương pháp tọa độ trong mặt phẳng (Oxy)',
+        'Đại số tổ hợp (Hoán vị, Chỉnh hợp, Tổ hợp, Nhị thức Newton)',
+        'Tính xác suất theo định nghĩa cổ điển',
+    ],
+    9: [
+        'Phương trình và Hệ hai phương trình bậc nhất hai ẩn',
+        'Phương trình và Bất phương trình bậc nhất một ẩn',
+        'Căn bậc hai và Căn bậc ba',
+        'Hệ thức lượng trong tam giác vuông',
+        'Đường tròn',
+        'Hàm số y = ax^2 và Phương trình bậc hai một ẩn',
+        'Tần số và Tần số tương đối',
+        'Xác suất của biến cố trong một số mô hình xác suất đơn giản',
+        'Đường tròn ngoại tiếp và Đường tròn nội tiếp',
+        'Hình trụ, Hình nón và Hình cầu',
+    ],
+    8: [
+        'Đa thức và Hằng đẳng thức đáng nhớ',
+        'Tứ giác',
+        'Định lí Thalès trong tam giác',
+        'Dữ liệu và Biểu đồ',
+        'Phân thức đại số',
+        'Phương trình bậc nhất và Hàm số bậc nhất',
+        'Tam giác đồng dạng',
+        'Hình chóp tam giác đều và Hình chóp tứ giác đều',
+    ],
+    7: [
+        'Số hữu tỉ và Số thực',
+        'Góc và Đường thẳng song song',
+        'Tam giác bằng nhau',
+        'Thu thập và Biểu diễn dữ liệu',
+        'Tỉ lệ thức và Đại lượng tỉ lệ',
+        'Biểu thức đại số và Đa thức một biến',
+        'Làm quen với biến cố và Xác suất của biến cố',
+        'Quan hệ giữa các yếu tố trong một tam giác',
+    ],
+    6: [
+        'Tập hợp các số tự nhiên và Tính chia hết',
+        'Số nguyên',
+        'Các hình phẳng trong thực tiễn và Tính đối xứng',
+        'Phân số và Số thập phân',
+        'Những hình hình học cơ bản',
+        'Dữ liệu và Xác suất thực nghiệm',
+    ],
+};
 const INITIAL_MATRIX = {
     MCQ: { NB: 2, TH: 2, VD: 0 },
     TF: { NB: 0, TH: 1, VD: 1 },
@@ -211,15 +282,22 @@ const AIExamGeneratorDialog = ({
         if (!open) return;
         let cancelled = false;
         setLoadingTopics(true);
+
+        const fallbackList = (DEFAULT_TOPICS_BY_GRADE[grade] || []).map((title, idx) => ({
+            id: `preset-${grade}-${idx}`,
+            title,
+            isPreset: true,
+        }));
+
         axiosClient
             .get(`/topics/?grade=${grade}`)
             .then((res) => {
                 if (cancelled) return;
                 const list = Array.isArray(res.data) ? res.data : (res.data?.results || []);
-                setTopicsList(list);
+                setTopicsList(list.length > 0 ? list : fallbackList);
             })
             .catch(() => {
-                if (!cancelled) setTopicsList([]);
+                if (!cancelled) setTopicsList(fallbackList);
             })
             .finally(() => {
                 if (!cancelled) setLoadingTopics(false);
@@ -473,9 +551,8 @@ const AIExamGeneratorDialog = ({
             return;
         }
 
-        const primaryTopicId = selectedTopics.length === 1 ? selectedTopics[0].id : null;
-        const topicSummary = selectedTopics.map((t) => `${t.title} (${t.count} câu)`).join('; ');
-
+        const rawPrimaryId = selectedTopics.length === 1 ? selectedTopics[0].id : null;
+        const primaryTopicId = typeof rawPrimaryId === 'number' ? rawPrimaryId : null;
         setSaving(true);
         try {
             const res = await axiosClient.post('/ai/save-exam-draft/', {
