@@ -553,6 +553,7 @@ const AIExamGeneratorDialog = ({
 
         const rawPrimaryId = selectedTopics.length === 1 ? selectedTopics[0].id : null;
         const primaryTopicId = typeof rawPrimaryId === 'number' ? rawPrimaryId : null;
+        const topicSummary = selectedTopics.map((t) => t.title).join(', ');
         setSaving(true);
         try {
             const res = await axiosClient.post('/ai/save-exam-draft/', {
