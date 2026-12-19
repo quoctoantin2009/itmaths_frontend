@@ -37,7 +37,6 @@ const VariationTableSVG = ({ data }) => {
 
     const getXPos = (i) => labelColW + 24 + i * stepW;
 
-    // Xác định vị trí cao/thấp cho từng giá trị dòng y dựa vào dấu y' kề bên
     const yTop = rowXH + rowYpH + 22;
     const yBot = rowXH + rowYpH + rowYH - 20;
     const yMid = rowXH + rowYpH + rowYH / 2;
@@ -109,12 +108,10 @@ const VariationTableSVG = ({ data }) => {
 
                     return (
                         <g key={i}>
-                            {/* Giá trị x */}
                             <foreignObject x={cx - 32} y={4} width={64} height={30}>
                                 <div style={{ textAlign: 'center', fontSize: 14 }} dangerouslySetInnerHTML={{ __html: renderKatexInline(xVal) }} />
                             </foreignObject>
 
-                            {/* Mốc trên dòng y' (0 hoặc ||) */}
                             {i > 0 && i < n - 1 && (
                                 isDoubleBar ? (
                                     <g>
@@ -128,7 +125,6 @@ const VariationTableSVG = ({ data }) => {
                                 )
                             )}
 
-                            {/* Giá trị dòng y */}
                             {isDoubleBar && yRaw.includes('||') ? (
                                 (() => {
                                     const [leftVal, rightVal] = yRaw.split('||').map((s) => s.trim());
@@ -202,7 +198,6 @@ const compileMathFn = (expr) => {
             .replace(/\bln\b/g, 'Math.log')
             .replace(/\bpi\b/gi, 'Math.PI');
 
-        // Chặn ký tự lạ ngoài biểu thức toán học
         const check = s.replace(/Math\.(sin|cos|tan|sqrt|abs|log|exp|PI|E)/g, '');
         if (/[^0-9x+\-*/().,]/.test(check)) return null;
 
@@ -232,7 +227,6 @@ const FunctionGraphSVG = ({ data }) => {
     const toSvgX = (x) => pad + ((x - xMin) / (xMax - xMin)) * plotW;
     const toSvgY = (y) => pad + ((yMax - y) / (yMax - yMin)) * plotH;
 
-    // Sinh các đoạn đường cong (tự động ngắt tại tiệm cận đứng)
     const segments = [];
     let current = [];
     const samples = 400;
@@ -288,7 +282,6 @@ const FunctionGraphSVG = ({ data }) => {
                     </marker>
                 </defs>
 
-                {/* Lưới tọa độ mờ */}
                 {xTicks.map((x) => (
                     <line key={`gx-${x}`} x1={toSvgX(x)} y1={pad} x2={toSvgX(x)} y2={H - pad} stroke="#f1f5f9" strokeWidth="1" />
                 ))}
@@ -296,14 +289,12 @@ const FunctionGraphSVG = ({ data }) => {
                     <line key={`gy-${y}`} x1={pad} y1={toSvgY(y)} x2={W - pad} y2={toSvgY(y)} stroke="#f1f5f9" strokeWidth="1" />
                 ))}
 
-                {/* Trục Ox, Oy */}
                 <line x1={pad - 8} y1={oxY} x2={W - pad + 10} y2={oxY} stroke="#334155" strokeWidth="1.4" markerEnd="url(#axis-arrow)" />
                 <line x1={oyX} y1={H - pad + 8} x2={oyX} y2={pad - 10} stroke="#334155" strokeWidth="1.4" markerEnd="url(#axis-arrow)" />
                 <text x={W - pad + 12} y={oxY + 4} fontSize="13" fontStyle="italic" fill="#334155">x</text>
                 <text x={oyX - 14} y={pad - 6} fontSize="13" fontStyle="italic" fill="#334155">y</text>
                 <text x={oyX - 12} y={oxY + 14} fontSize="12" fill="#334155">O</text>
 
-                {/* Vạch chia số trên trục */}
                 {xTicks.map((x) => (
                     <g key={`tx-${x}`}>
                         <line x1={toSvgX(x)} y1={oxY - 3} x2={toSvgX(x)} y2={oxY + 3} stroke="#334155" strokeWidth="1" />
@@ -317,7 +308,6 @@ const FunctionGraphSVG = ({ data }) => {
                     </g>
                 ))}
 
-                {/* Vùng vẽ đồ thị & tiệm cận */}
                 <g clipPath="url(#graph-clip)">
                     {asymptotes.map((a, idx) => {
                         if (a.type === 'vertical' && typeof a.value === 'number') {
@@ -357,8 +347,131 @@ const FunctionGraphSVG = ({ data }) => {
     );
 };
 
-// 5. RENDER VĂN BẢN + KATEX + [BBT] + [GRAPH]
-// 5. RENDER VĂN BẢN + KATEX + [BBT] + [GRAPH]
+// 5. BỘ VẼ HÌNH HỌC CHUẨN TỌA ĐỘ (KHÔNG ẢO GIÁC)
+const BASE_SHAPES = {
+    pyramid_parallelogram: {
+        pts: { S: [125, 24], A: [88, 128], B: [40, 186], C: [195, 186], D: [243, 128] },
+        solid: [['S', 'B'], ['S', 'C'], ['S', 'D'], ['B', 'C'], ['C', 'D']],
+        dashed: [['S', 'A'], ['A', 'B'], ['A', 'D']],
+    },
+    pyramid_trapezoid: {
+        pts: { S: [125, 24], A: [75, 128], B: [40, 186], C: [185, 186], D: [245, 128] },
+        solid: [['S', 'B'], ['S', 'C'], ['S', 'D'], ['B', 'C'], ['C', 'D']],
+        dashed: [['S', 'A'], ['A', 'B'], ['A', 'D']],
+    },
+    tetrahedron: {
+        pts: { A: [130, 24], S: [130, 24], B: [48, 165], C: [145, 198], D: [238, 155] },
+        solid: [['A', 'B'], ['A', 'C'], ['A', 'D'], ['B', 'C'], ['C', 'D']],
+        dashed: [['B', 'D']],
+    },
+    prism_tri: {
+        pts: { A: [65, 162], B: [145, 198], C: [225, 158], "A'": [65, 48], "B'": [145, 84], "C'": [225, 44] },
+        solid: [['A', 'B'], ['B', 'C'], ["A'", "B'"], ["B'", "C'"], ["C'", "A'"], ['A', "A'"], ['B', "B'"], ['C', "C'"]],
+        dashed: [['A', 'C']],
+    },
+    cube: {
+        pts: {
+            A: [88, 130], B: [44, 182], C: [184, 182], D: [228, 130],
+            "A'": [88, 36], "B'": [44, 88], "C'": [184, 88], "D'": [228, 36],
+        },
+        solid: [['B', 'C'], ['C', 'D'], ["A'", "B'"], ["B'", "C'"], ["C'", "D'"], ["D'", "A'"], ['B', "B'"], ['C', "C'"], ['D', "D'"]],
+        dashed: [['A', 'B'], ['A', 'D'], ['A', "A'"]],
+    },
+    triangle: {
+        pts: { A: [135, 28], B: [45, 185], C: [235, 185] },
+        solid: [['A', 'B'], ['B', 'C'], ['C', 'A']],
+        dashed: [],
+    },
+};
+
+const computeLineIntersect = (p1, p2, p3, p4) => {
+    const [x1, y1] = p1, [x2, y2] = p2, [x3, y3] = p3, [x4, y4] = p4;
+    const denom = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
+    if (Math.abs(denom) < 1e-6) return null;
+    const px = ((x1 * y2 - y1 * x2) * (x3 - x4) - (x1 - x2) * (x3 * y4 - y3 * x4)) / denom;
+    const py = ((x1 * y2 - y1 * x2) * (y3 - y4) - (y1 - y2) * (x3 * y4 - y3 * x4)) / denom;
+    return [px, py];
+};
+
+export const GeoVisual = ({ data }) => {
+    if (!data || !BASE_SHAPES[data.base]) return null;
+    const shape = BASE_SHAPES[data.base];
+    const pts = { ...shape.pts };
+
+    // Tự động tính tọa độ chính xác cho các điểm dựng thêm
+    (data.points || []).forEach((p) => {
+        if (!p?.name || !Array.isArray(p.of)) return;
+        const coords = p.of.map((k) => pts[k]).filter(Boolean);
+        if (p.type === 'midpoint' && coords.length === 2) {
+            pts[p.name] = [(coords[0][0] + coords[1][0]) / 2, (coords[0][1] + coords[1][1]) / 2];
+        } else if (p.type === 'ratio' && coords.length === 2) {
+            const k = Number(p.k) || 0.5;
+            pts[p.name] = [coords[0][0] + k * (coords[1][0] - coords[0][0]), coords[0][1] + k * (coords[1][1] - coords[0][1])];
+        } else if (p.type === 'centroid' && coords.length === 3) {
+            pts[p.name] = [
+                (coords[0][0] + coords[1][0] + coords[2][0]) / 3,
+                (coords[0][1] + coords[1][1] + coords[2][1]) / 3,
+            ];
+        } else if (p.type === 'intersect' && coords.length === 4) {
+            const inter = computeLineIntersect(coords[0], coords[1], coords[2], coords[3]);
+            if (inter) pts[p.name] = inter;
+        }
+    });
+
+    const usedNames = new Set();
+    const collect = (arr) => (arr || []).forEach(([u, v]) => { usedNames.add(u); usedNames.add(v); });
+    collect(shape.solid);
+    collect(shape.dashed);
+    collect(data.solid);
+    collect(data.dashed);
+    collect(data.highlight);
+    (data.points || []).forEach((p) => p?.name && usedNames.add(p.name));
+
+    const renderLines = (edges, stroke, dash = false, width = 1.6) =>
+        (edges || []).map(([u, v], idx) => {
+            if (!pts[u] || !pts[v]) return null;
+            return (
+                <line
+                    key={`${u}-${v}-${idx}`}
+                    x1={pts[u][0]}
+                    y1={pts[u][1]}
+                    x2={pts[v][0]}
+                    y2={pts[v][1]}
+                    stroke={stroke}
+                    strokeWidth={width}
+                    strokeDasharray={dash ? '5,4' : undefined}
+                />
+            );
+        });
+
+    return (
+        <Box sx={{ my: 1.5, display: 'flex', justifyContent: 'center' }}>
+            <svg viewBox="0 0 280 220" width="280" height="220" style={{ background: '#fff', border: '1px solid #e0e0e0', borderRadius: 8, maxWidth: '100%' }}>
+                {renderLines(shape.dashed, '#555', true, 1.3)}
+                {renderLines(shape.solid, '#222', false, 1.5)}
+                {renderLines(data.dashed, '#1976d2', true, 1.5)}
+                {renderLines(data.solid, '#1976d2', false, 1.6)}
+                {renderLines(data.highlight, '#d32f2f', false, 2.4)}
+                {Array.from(usedNames).map((name) => {
+                    const pt = pts[name];
+                    if (!pt) return null;
+                    const dy = pt[1] < 60 ? -8 : pt[1] > 175 ? 14 : -6;
+                    const dx = pt[0] < 70 ? -12 : pt[0] > 210 ? 8 : 6;
+                    return (
+                        <g key={name}>
+                            <circle cx={pt[0]} cy={pt[1]} r="2.6" fill="#111" />
+                            <text x={pt[0] + dx} y={pt[1] + dy} fontSize="12" fontWeight="bold" fill="#111" fontFamily="serif">
+                                {name}
+                            </text>
+                        </g>
+                    );
+                })}
+            </svg>
+        </Box>
+    );
+};
+
+// 6. RENDER VĂN BẢN + KATEX + [BBT] + [GRAPH] + [GEO]
 const renderTextWithKatex = (text) => {
     const escapeHtml = (str) =>
         str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -382,7 +495,6 @@ const renderTextWithKatex = (text) => {
             }
             if (formula !== null) {
                 try {
-                    // Đổi \frac thành \dfrac trừ khi phân số nằm ở số mũ (^...)
                     const styledFormula = formula.replace(
                         /(?<!\^)(?<!\^\{)(?<!\^\{-)(?<!\^\{\+)\\frac(?=\s*\{)/g,
                         '\\dfrac'
@@ -392,7 +504,6 @@ const renderTextWithKatex = (text) => {
                     return escapeHtml(part);
                 }
             }
-            // Dự phòng nếu AI quên kẹp $...$ cho \infty
             return escapeHtml(part)
                 .replace(/\\infty\b/g, '∞')
                 .replace(/\n/g, '<br/>');
@@ -412,7 +523,7 @@ const safeJsonParse = (raw) => {
 export const RichMathContent = ({ text }) => {
     const blocks = useMemo(() => {
         if (!text) return [];
-        const regex = /(\[BBT\][\s\S]*?\[\/BBT\]|\[GRAPH\][\s\S]*?\[\/GRAPH\])/g;
+        const regex = /(\[BBT\][\s\S]*?\[\/BBT\]|\[GRAPH\][\s\S]*?\[\/GRAPH\]|\[GEO\][\s\S]*?\[\/GEO\])/g;
         return String(text).split(regex).filter(Boolean);
     }, [text]);
 
@@ -431,6 +542,14 @@ export const RichMathContent = ({ text }) => {
                     try {
                         const parsed = safeJsonParse(block.slice(7, -8).trim());
                         return <FunctionGraphSVG key={idx} data={parsed} />;
+                    } catch {
+                        return null;
+                    }
+                }
+                if (block.startsWith('[GEO]') && block.endsWith('[/GEO]')) {
+                    try {
+                        const parsed = safeJsonParse(block.slice(5, -6).trim());
+                        return <GeoVisual key={idx} data={parsed} />;
                     } catch {
                         return null;
                     }
