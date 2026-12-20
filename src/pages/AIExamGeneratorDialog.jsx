@@ -194,6 +194,11 @@ const splitWorkIntoBatches = (matrix, topicItems, maxPerBatch = MAX_QUESTIONS_PE
 };
 
 const buildLatexSource = (title, questions) => {
+    const stripWebTags = (str) =>
+        String(str || '')
+            .replace(/\[GEO\][\s\S]*?\[\/GEO\]\s*/g, '')
+            .trim();
+
     const lines = [
         `% ==================================================`,
         `% ${title || 'DE THI TOAN - ITMATHS AI'}`,
@@ -204,13 +209,7 @@ const buildLatexSource = (title, questions) => {
     questions.forEach((q, idx) => {
         lines.push(`% Câu ${idx + 1} [${q.question_type} - ${q.level || 'TH'}]`);
         lines.push(`\\begin{ex}`);
-        lines.push(q.content || '');
-
-        if (q.tikz_code) {
-            lines.push(`\\begin{center}`);
-            lines.push(q.tikz_code);
-            lines.push(`\\end{center}`);
-        }
+        lines.push(stripWebTags(q.content));
 
         if (q.question_type === 'MCQ' && Array.isArray(q.choices)) {
             lines.push(`\\choice`);
@@ -229,9 +228,15 @@ const buildLatexSource = (title, questions) => {
             lines.push(`\\shortans{${ans}}`);
         }
 
-        if (q.solution) {
+        const cleanSolution = stripWebTags(q.solution);
+        if (cleanSolution || q.tikz_code) {
             lines.push(`\\loigiai{`);
-            lines.push(q.solution);
+            if (q.tikz_code) {
+                lines.push(q.tikz_code.trim());
+            }
+            if (cleanSolution) {
+                lines.push(cleanSolution);
+            }
             lines.push(`}`);
         }
         lines.push(`\\end{ex}`);
